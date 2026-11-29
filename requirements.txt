@@ -1,6 +1,6 @@
 ﻿streamlit
 pandas
 numpy
-pyarrow
 requests
 google-genai
+pyarrow

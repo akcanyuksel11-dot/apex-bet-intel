@@ -6,54 +6,135 @@ from google.genai import types
 
 MAKS_ORNEKLEM = 250
 
+IDDAA_TAM_KATALOG = """
+### İDDAA.COM RESMİ MARKET KATALOĞU (SADECE BU GERÇEK MARKET İSİMLERİYLE TAHMİN ÜRET):
+1. **TARAF & HANDİKAP:**
+   - Maç Sonucu: MS 1 | MS 0 | MS 2
+   - Çifte Şans: Çifte Şans 1-0 | Çifte Şans 1-2 | Çifte Şans 0-2
+   - Handikaplı Maç Sonucu (0:1, 1:0, 2:0): Handikaplı MS 1 | Handikaplı MS 0 | Handikaplı MS 2
+   - Hangi Takım Kaç Farkla Kazanır?: Ev 1 Farkla | Ev 2 Farkla | Ev 3+ Farkla | Dep 1 Farkla | Dep 2 Farkla | Dep 3+ Farkla
+
+2. **MAÇ SONUCU & GOL / KG KOMBOLARI:**
+   - Maç Sonucu ve Alt/Üst (1.5 / 2.5 / 3.5 / 4.5): MS 1 ve 1.5 Üst | MS 2 ve 1.5 Üst | MS 1 ve 2.5 Üst | MS 2 ve 2.5 Üst | MS 1 ve 2.5 Alt | MS 2 ve 2.5 Alt | MS 0 ve 2.5 Alt | MS 1 ve 3.5 Alt | MS 2 ve 3.5 Alt | MS 1 ve 4.5 Alt | MS 2 ve 4.5 Alt
+   - Maç Sonucu ve Karşılıklı Gol: MS 1 ve KG Var | MS 1 ve KG Yok | MS 2 ve KG Var | MS 2 ve KG Yok | MS 0 ve KG Var | MS 0 ve KG Yok
+
+3. **GOL & TAKIM GOL MARKETLERİ:**
+   - Maç Sonucu Alt/Üst: 2.5 Alt | 2.5 Üst | 3.5 Alt | 3.5 Üst
+   - Ev Sahibi Alt/Üst: Ev Sahibi 0.5 Üst | Ev Sahibi 1.5 Üst | Ev Sahibi 1.5 Alt | Ev Sahibi 2.5 Üst
+   - Deplasman Alt/Üst: Deplasman 0.5 Üst | Deplasman 1.5 Üst | Deplasman 1.5 Alt | Deplasman 2.5 Üst
+   - Karşılıklı Gol: KG Var | KG Yok
+   - Toplam Gol Aralığı: Toplam Gol 0-1 | Toplam Gol 2-3 | Toplam Gol 4-5 | Toplam Gol 6+
+   - İlk Golü Hangi Takım Atar: İlk Golü Ev Sahibi Atar | İlk Golü Deplasman Atar
+   - Tek / Çift: Toplam Gol Tek | Toplam Gol Çift
+
+4. **YARI SONUCU, YARI GOLLERİ & YARI KOMBOLARI:**
+   - 1. Yarı Sonucu: İY 1 | İY 0 | İY 2 | 2. Yarı Sonucu: 2Y 1 | 2Y 0 | 2Y 2
+   - 1. Yarı Çifte Şans: 1. Yarı Çifte Şans 1-0 | 1. Yarı Çifte Şans 1-2 | 1. Yarı Çifte Şans 0-2
+   - 1. Yarı / Maç Sonucu: İY/MS 1/1 | 1/0 | 1/2 | 0/1 | 0/0 | 0/2 | 2/1 | 2/0 | 2/2
+   - Yarı Kazanma Özel: Ev Sahibi Yarı Kazanır (Evet) | Deplasman Yarı Kazanır (Evet) | Ev/Dep Her İki Yarıyı Kazanır (Evet)
+   - Yarı Alt/Üst & Takım Yarı Gol: 1. Yarı 0.5 Üst | 1. Yarı 1.5 Alt | 1. Yarı 1.5 Üst | Ev Sahibi 1. Yarı 0.5 Üst | Deplasman 1. Yarı 0.5 Üst
+   - 1. Yarı Sonucu ve Alt/Üst 1.5: İY 1 ve 1.5 Üst | İY 0 ve 1.5 Alt | İY 2 ve 1.5 Üst
+   - Yarı Bazlı Goller: Hangi Yarıda Daha Fazla Gol Olur (1. Yarı / Eşit / 2. Yarı) | Ev Sahibi Her İki Yarıda da Gol Atar (Evet) | Deplasman Her İki Yarıda da Gol Atar (Evet) | 1. Yarı KG Var | 2. Yarı KG Var
+
+5. **KARŞILAŞMA ÖZEL & KOMBO BAHİSLERİ & OYUNCU GOL:**
+   - Karşılaşma Kombo Bahisleri: [Takım] 1+ Gol, 5+ Korner | [Takım] 2+ Gol, 6+ Korner | 3+ Gol, 9+ Korner | 4+ Gol, 9+ Korner | 3+ Gol, 12+ Korner
+   - Korner Özel: İki Takım da En Az 4 Korner Kullanır | İki Takım da Her Yarı Korner Kullanır | İki Takım da Her Yarı 2+ Korner Kullanır | 00:00-10:00 Dk. Ara. Korner Kullanılır | 00:00-15:00 Dk. Ara. 2+ Korner Kullanılır
+   - Karşılaşma Özel Bahisleri: İki Takım da En Az 2 Gol Atar | Herhangi Bir Yarı Berabere Biter | 00:00-30:00 Dakika Aralığında Gol Olur | 00:00-20:00 Dakika Aralığında Gol Olur | Herhangi Bir Takım Geriden Gelip Kazanır | Gol Dakikaları Toplamı En Az 151 Olur | Top Direkten Döner | Ceza Sahası Dışından Gol Atılır | Kafa Vuruşu İle Gol Atılır
+   - Oyuncu Gol Atar: Oyuncu Gol Atar ([Net Golcü Oyuncu Adı])
+"""
+
 
 def veritabani_yukle(dosya_yolu="mac_veritabani.parquet"):
     return pd.read_parquet(dosya_yolu)
 
 
+def takim_gecmisi_ve_oran_tahmini(df_gecmis, ev, dep, o1=None, ox=None, o2=None):
+    ev_k = str(ev).lower().strip()
+    dep_k = str(dep).lower().strip()
+
+    ev_ser = df_gecmis["Ev"].astype(str).str.lower()
+    dep_ser = df_gecmis["Dep"].astype(str).str.lower()
+
+    ev_maclar = df_gecmis[ev_ser.str.contains(ev_k[:10], na=False, regex=False)].tail(30)
+    dep_maclar = df_gecmis[dep_ser.str.contains(dep_k[:10], na=False, regex=False)].tail(30)
+    h2h = df_gecmis[
+        (ev_ser.str.contains(ev_k[:10], na=False, regex=False) & dep_ser.str.contains(dep_k[:10], na=False, regex=False))
+        | (ev_ser.str.contains(dep_k[:10], na=False, regex=False) & dep_ser.str.contains(ev_k[:10], na=False, regex=False))
+    ].tail(10)
+
+    ev_puan = 0.46
+    dep_puan = 0.30
+    ev_gol_ort = 1.45
+    dep_gol_ort = 1.15
+
+    if not ev_maclar.empty:
+        ev_puan = float((ev_maclar["MS_Sonuc"] == "H").mean() * 0.75 + (ev_maclar["MS_Sonuc"] == "D").mean() * 0.25)
+        ev_gol_ort = round(float(ev_maclar["MS_Ev"].mean()), 2)
+
+    if not dep_maclar.empty:
+        dep_puan = float((dep_maclar["MS_Sonuc"] == "A").mean() * 0.75 + (dep_maclar["MS_Sonuc"] == "D").mean() * 0.25)
+        dep_gol_ort = round(float(dep_maclar["MS_Dep"].mean()), 2)
+
+    if o1 is None or ox is None or o2 is None or pd.isna(o1) or pd.isna(ox) or pd.isna(o2):
+        p1 = np.clip(0.36 + (ev_puan - dep_puan) * 0.55, 0.16, 0.74)
+        p2 = np.clip(0.28 + (dep_puan - ev_puan) * 0.55, 0.14, 0.68)
+        px = max(0.18, 1.0 - p1 - p2)
+        top = p1 + px + p2
+        p1, px, p2 = p1 / top, px / top, p2 / top
+        o1 = round(1.0 / (p1 * 1.05), 2)
+        ox = round(1.0 / (px * 1.05), 2)
+        o2 = round(1.0 / (p2 * 1.05), 2)
+
+    ozet_metin = (
+        f"Ev Sahibi ({ev}) Son İç Saha Ort. Gol: {ev_gol_ort} ({len(ev_maclar)} maç) | "
+        f"Deplasman ({dep}) Son Dış Saha Ort. Gol: {dep_gol_ort} ({len(dep_maclar)} maç) | "
+        f"İkili Rekabet (H2H): {len(h2h)} maç"
+    )
+    return float(o1), float(ox), float(o2), ozet_metin
+
+
 def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
     ekstra_oranlar = ekstra_oranlar or {}
+    ev = ekstra_oranlar.get("Ev", "")
+    dep = ekstra_oranlar.get("Dep", "")
+    oran_1, oran_x, oran_2, takim_ozet = takim_gecmisi_ve_oran_tahmini(df, ev, dep, oran_1, oran_x, oran_2)
+
     valid = df[(df["Oran_1"] > 1.01) & (df["Oran_X"] > 1.01) & (df["Oran_2"] > 1.01)].copy()
 
-    d1 = np.log(valid["Oran_1"].values) - np.log(float(oran_1))
-    dx = np.log(valid["Oran_X"].values) - np.log(float(oran_x))
-    d2 = np.log(valid["Oran_2"].values) - np.log(float(oran_2))
+    d1 = np.log(valid["Oran_1"].values) - np.log(oran_1)
+    dx = np.log(valid["Oran_X"].values) - np.log(oran_x)
+    d2 = np.log(valid["Oran_2"].values) - np.log(oran_2)
 
     valid["Benzerlik_Mesafesi"] = np.sqrt(d1**2 + dx**2 + d2**2)
     benzerler = valid.nsmallest(MAKS_ORNEKLEM, "Benzerlik_Mesafesi").copy()
-
-    ham_p1, ham_px, ham_p2 = 1.0 / oran_1, 1.0 / oran_x, 1.0 / oran_2
-    toplam_p = ham_p1 + ham_px + ham_p2
-    buro_p1 = (ham_p1 / toplam_p) * 100
-    buro_px = (ham_px / toplam_p) * 100
-    buro_p2 = (ham_p2 / toplam_p) * 100
 
     n = len(benzerler)
     gercek_p1 = (benzerler["MS_Sonuc"] == "H").mean() * 100
     gercek_px = (benzerler["MS_Sonuc"] == "D").mean() * 100
     gercek_p2 = (benzerler["MS_Sonuc"] == "A").mean() * 100
 
-    iy_ms_seri = (
-        benzerler["IY_Sonuc"].fillna("?").astype(str)
-        + "/"
-        + benzerler["MS_Sonuc"].fillna("?").astype(str)
-    )
-    iy_ms_harita = {
-        "H/H": "1/1", "D/H": "X/1", "A/H": "2/1",
-        "H/D": "1/X", "D/D": "X/X", "A/D": "2/X",
-        "H/A": "1/2", "D/A": "X/2", "A/A": "2/2",
-    }
-    iy_ms_yuzdeler = {etiket: round((iy_ms_seri == kod).mean() * 100, 1) for kod, etiket in iy_ms_harita.items()}
-
     p_u15 = (benzerler["Toplam_Gol"] >= 2).mean() * 100
     p_u25 = (benzerler["Toplam_Gol"] >= 3).mean() * 100
     p_a25 = (benzerler["Toplam_Gol"] <= 2).mean() * 100
     p_a35 = (benzerler["Toplam_Gol"] <= 3).mean() * 100
+    p_gol_2_3 = ((benzerler["Toplam_Gol"] >= 2) & (benzerler["Toplam_Gol"] <= 3)).mean() * 100
 
-    iy2_top = (benzerler["MS_Ev"] - benzerler["IY_Ev"]) + (benzerler["MS_Dep"] - benzerler["IY_Dep"])
+    iy2_ev = benzerler["MS_Ev"] - benzerler["IY_Ev"]
+    iy2_dep = benzerler["MS_Dep"] - benzerler["IY_Dep"]
+    iy2_top = iy2_ev + iy2_dep
+
     p_iy_u05 = (benzerler["IY_Toplam_Gol"] >= 1).mean() * 100
     p_iy_a15 = (benzerler["IY_Toplam_Gol"] <= 1).mean() * 100
     p_iy2_u05 = (iy2_top >= 1).mean() * 100
+    p_2y_fazla = (iy2_top > benzerler["IY_Toplam_Gol"]).mean() * 100
+    p_herhangi_yari_x = ((benzerler["IY_Ev"] == benzerler["IY_Dep"]) | (iy2_ev == iy2_dep)).mean() * 100
+
+    p_ev_15u = (benzerler["MS_Ev"] >= 2).mean() * 100
+    p_dep_15u = (benzerler["MS_Dep"] >= 2).mean() * 100
+    p_ms1_u15 = ((benzerler["MS_Sonuc"] == "H") & (benzerler["Toplam_Gol"] >= 2)).mean() * 100
+    p_ms2_u15 = ((benzerler["MS_Sonuc"] == "A") & (benzerler["Toplam_Gol"] >= 2)).mean() * 100
+    p_ms1_kg = ((benzerler["MS_Sonuc"] == "H") & benzerler["KG_Var"]).mean() * 100
+    p_ms2_kg = ((benzerler["MS_Sonuc"] == "A") & benzerler["KG_Var"]).mean() * 100
 
     kg_var_p = benzerler["KG_Var"].mean() * 100
     kg_yok_p = 100.0 - kg_var_p
@@ -69,27 +150,32 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
 
     ozet = {
         "Orneklem_Sayisi": n,
+        "Takim_Ozet": takim_ozet,
         "En_Sik_2_Skor": en_sik_2_skor,
         "MS": {
-            "Buro_1_%": round(buro_p1, 1),
             "Gercek_1_%": round(gercek_p1, 1),
-            "Value_1_%": round(gercek_p1 - buro_p1, 1),
-            "Buro_X_%": round(buro_px, 1),
             "Gercek_X_%": round(gercek_px, 1),
-            "Value_X_%": round(gercek_px - buro_px, 1),
-            "Buro_2_%": round(buro_p2, 1),
             "Gercek_2_%": round(gercek_p2, 1),
-            "Value_2_%": round(gercek_p2 - buro_p2, 1),
             "CS_1X_%": round(gercek_p1 + gercek_px, 1),
             "CS_X2_%": round(gercek_px + gercek_p2, 1),
         },
-        "IY_MS": iy_ms_yuzdeler,
         "Gol": {
             "Ort_Toplam_Gol": round(benzerler["Toplam_Gol"].mean(), 2),
             "MS_15_Ust_%": round(p_u15, 1),
             "MS_25_Ust_%": round(p_u25, 1),
             "MS_25_Alt_%": round(p_a25, 1),
             "MS_35_Alt_%": round(p_a35, 1),
+            "Gol_2_3_%": round(p_gol_2_3, 1),
+            "Ev_15_Ust_%": round(p_ev_15u, 1),
+            "Dep_15_Ust_%": round(p_dep_15u, 1),
+        },
+        "Kombo": {
+            "MS1_15U_%": round(p_ms1_u15, 1),
+            "MS2_15U_%": round(p_ms2_u15, 1),
+            "MS1_KGV_%": round(p_ms1_kg, 1),
+            "MS2_KGV_%": round(p_ms2_kg, 1),
+            "Herhangi_Yari_X_%": round(p_herhangi_yari_x, 1),
+            "Ikinci_Yari_Fazla_%": round(p_2y_fazla, 1),
         },
         "IY_Gol": {
             "IY_05_Ust_%": round(p_iy_u05, 1),
@@ -102,45 +188,48 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
         },
         "Korner": {
             "Ort_Toplam_Korner": ort_korner,
-            "K85_Ust_%": round((korner_df["Toplam_Korner"] >= 9).mean() * 100, 1) if not korner_df.empty else None,
         },
         "Kart": {
             "Ort_Toplam_Kart": ort_kart,
-            "C35_Ust_%": round((kart_df["Toplam_Kart"] >= 4).mean() * 100, 1) if not kart_df.empty else None,
         },
     }
 
-    gosterim_sutunlari = [
-        "Tarih", "Lig", "Ev", "Dep", "IY_Ev", "IY_Dep", "MS_Ev", "MS_Dep",
-        "Oran_1", "Oran_X", "Oran_2", "Toplam_Korner", "Toplam_Kart"
-    ]
+    gosterim_sutunlari = ["Tarih", "Lig", "Ev", "Dep", "IY_Ev", "IY_Dep", "MS_Ev", "MS_Dep", "Toplam_Korner", "Toplam_Kart"]
     mevcut_sutunlar = [s for s in gosterim_sutunlari if s in benzerler.columns]
     return ozet, benzerler[mevcut_sutunlar].head(25)
 
 
-def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=80.0, min_oran=1.25):
+def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
     """
-    Tum marketleri kendi piyasa orani + 250 benzer mac istatistigi ile dengeli kalibre eder.
-    1.5 Ust sisirmesini engeller; MS 1, MS 2, Cifte Sans, 2.5 Alt/Ust, 3.5 Alt, KG Var/Yok
-    ve IY 0.5 Ust seceneklerini gercekci sekilde yaristirip mac basina en iyi firsati secer.
+    Iddaa.com'un zengin market cesitliligini (MS + Alt/Ust kombolari, Yari Kazanir,
+    Takim 1.5 Ust, 1. Yari Cifte Sans, Herhangi Bir Yari Berabere Biter vb.) tarar.
+    1.25 oran altina denk gelen (%80+ asiri basit) tercihleri eler; tekrara dusmeden
+    her mac icin en rasyonel ve yuksek degerli tercihi secer.
     """
     if df_hedef_bulten.empty:
         return pd.DataFrame()
 
-    min_oran = max(1.25, float(min_oran))
     valid = df_gecmis[(df_gecmis["Oran_1"] > 1.01) & (df_gecmis["Oran_X"] > 1.01) & (df_gecmis["Oran_2"] > 1.01)].copy()
     o1_arr = valid["Oran_1"].values
     ox_arr = valid["Oran_X"].values
     o2_arr = valid["Oran_2"].values
     ms_arr = valid["MS_Sonuc"].values
+    iy_arr = valid["IY_Sonuc"].fillna("?").values
     kg_arr = valid["KG_Var"].values
     gol_arr = valid["Toplam_Gol"].values
     iy_gol_arr = valid["IY_Toplam_Gol"].values
+    ms_ev_arr = valid["MS_Ev"].values
+    ms_dep_arr = valid["MS_Dep"].values
+    iy_ev_arr = valid["IY_Ev"].values
+    iy_dep_arr = valid["IY_Dep"].values
 
     banko_listesi = []
+    tercih_sayac = {}
 
     for idx_row, row in df_hedef_bulten.iterrows():
-        r1, rx, r2 = float(row["Oran_1"]), float(row["Oran_X"]), float(row["Oran_2"])
+        r1, rx, r2, _ = takim_gecmisi_ve_oran_tahmini(
+            df_gecmis, row["Ev"], row["Dep"], row.get("Oran_1"), row.get("Oran_X"), row.get("Oran_2")
+        )
         dist = np.sqrt(
             (np.log(o1_arr) - np.log(r1)) ** 2
             + (np.log(ox_arr) - np.log(rx)) ** 2
@@ -149,84 +238,102 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=80.0, min_oran=
         top_idx = np.argpartition(dist, MAKS_ORNEKLEM)[:MAKS_ORNEKLEM]
 
         ms_sub = ms_arr[top_idx]
+        iy_sub = iy_arr[top_idx]
         kg_sub = kg_arr[top_idx]
         gol_sub = gol_arr[top_idx]
-        iy_sub = iy_gol_arr[top_idx]
+        iy_sub_gol = iy_gol_arr[top_idx]
+        ms_e = ms_ev_arr[top_idx]
+        ms_d = ms_dep_arr[top_idx]
+        iy_e = iy_ev_arr[top_idx]
+        iy_d = iy_dep_arr[top_idx]
+        iy2_e = ms_e - iy_e
+        iy2_d = ms_d - iy_d
 
         p_1 = float((ms_sub == "H").mean() * 100)
         p_x = float((ms_sub == "D").mean() * 100)
         p_2 = float((ms_sub == "A").mean() * 100)
 
-        p_u15 = float((gol_sub >= 2).mean() * 100)
         p_u25 = float((gol_sub >= 3).mean() * 100)
         p_a25 = float((gol_sub <= 2).mean() * 100)
         p_a35 = float((gol_sub <= 3).mean() * 100)
-        p_iy_u05 = float((iy_sub >= 1).mean() * 100)
-        p_iy_a15 = float((iy_sub <= 1).mean() * 100)
+        p_iy_u05 = float((iy_sub_gol >= 1).mean() * 100)
         p_kg_var = float(kg_sub.mean() * 100)
         p_kg_yok = float((~kg_sub).mean() * 100)
 
-        # (Market Adi, Tarihsel %, Iddaa Orani, Kategori, Max Oran, Tarihsel Agirlik, Piyasa Bonus)
-        aday_marketler = [
-            ("MS 1 (Ev Kazanır)", p_1, row.get("Oran_1"), "Taraf", 1.55, 0.50, 9.0),
-            ("MS 2 (Deplasman Kazanır)", p_2, row.get("Oran_2"), "Taraf", 1.55, 0.50, 9.0),
-            ("Çifte Şans 1-X", p_1 + p_x, row.get("Oran_1X"), "Çifte Şans", 1.50, 0.55, 6.5),
-            ("Çifte Şans X-2", p_x + p_2, row.get("Oran_X2"), "Çifte Şans", 1.50, 0.55, 6.5),
-            ("Çifte Şans 1-2", p_1 + p_2, row.get("Oran_12"), "Çifte Şans", 1.45, 0.55, 6.5),
-            ("1.5 Gol Üst", p_u15, row.get("Oran_Ust15"), "Gol Alt/Üst", 1.32, 0.42, 4.0),
-            ("2.5 Gol Üst", p_u25, row.get("Oran_Ust25"), "Gol Alt/Üst", 1.68, 0.50, 8.5),
-            ("2.5 Gol Alt", p_a25, row.get("Oran_Alt25"), "Gol Alt/Üst", 1.68, 0.50, 8.5),
-            ("3.5 Gol Alt", p_a35, row.get("Oran_Alt35"), "Gol Alt/Üst", 1.45, 0.55, 6.0),
-            ("İY 0.5 Gol Üst", p_iy_u05, row.get("Oran_IY_Ust05"), "İlk Yarı", 1.42, 0.50, 6.5),
-            ("İY 1.5 Gol Alt", p_iy_a15, row.get("Oran_IY_Alt15"), "İlk Yarı", 1.42, 0.50, 6.5),
-            ("KG Var", p_kg_var, row.get("Oran_KG_Var"), "KG Var/Yok", 1.65, 0.50, 8.5),
-            ("KG Yok", p_kg_yok, row.get("Oran_KG_Yok"), "KG Var/Yok", 1.65, 0.50, 8.5),
+        # Zengin Iddaa.com Marketleri
+        p_ms1_u15 = float(((ms_sub == "H") & (gol_sub >= 2)).mean() * 100)
+        p_ms2_u15 = float(((ms_sub == "A") & (gol_sub >= 2)).mean() * 100)
+        p_ev_15u = float((ms_e >= 2).mean() * 100)
+        p_dep_15u = float((ms_d >= 2).mean() * 100)
+        p_ev_yari_kaz = float(((iy_e > iy_d) | (iy2_e > iy2_d)).mean() * 100)
+        p_dep_yari_kaz = float(((iy_d > iy_e) | (iy2_d > iy2_e)).mean() * 100)
+        p_iy_10 = float((iy_sub != "A").mean() * 100)
+        p_iy_02 = float((iy_sub != "H").mean() * 100)
+        p_herhangi_yari_x = float(((iy_e == iy_d) | (iy2_e == iy2_d)).mean() * 100)
+        p_2y_fazla = float(((iy2_e + iy2_d) > iy_sub_gol).mean() * 100)
+
+        piyasa_p1 = (1.0 / r1) * 100.0
+        piyasa_p2 = (1.0 / r2) * 100.0
+        piyasa_1x = ((1.0 / r1) + (1.0 / rx)) * 94.0
+        piyasa_x2 = ((1.0 / rx) + (1.0 / r2)) * 94.0
+
+        # (Tercih Adi, Model %, Tahmini Piyasa Ima %, Kategori, Cesitlilik Bonusu)
+        adaylar = [
+            ("MS 1 ve 1.5 Üst", p_ms1_u15, min(78.0, piyasa_p1 * 0.90), "Kombo & Özel", 4.5),
+            ("MS 2 ve 1.5 Üst", p_ms2_u15, min(78.0, piyasa_p2 * 0.90), "Kombo & Özel", 4.5),
+            ("Ev Sahibi 1.5 Gol Üst", p_ev_15u, p_ev_15u * 0.93, "Takım Gol", 4.0),
+            ("Deplasman 1.5 Gol Üst", p_dep_15u, p_dep_15u * 0.93, "Takım Gol", 4.0),
+            ("Ev Sahibi Yarı Kazanır (Evet)", p_ev_yari_kaz, p_ev_yari_kaz * 0.93, "Yarı Özel", 4.0),
+            ("Deplasman Yarı Kazanır (Evet)", p_dep_yari_kaz, p_dep_yari_kaz * 0.93, "Yarı Özel", 4.0),
+            ("Herhangi Bir Yarı Berabere Biter", p_herhangi_yari_x, p_herhangi_yari_x * 0.92, "Kombo & Özel", 4.0),
+            ("1. Yarı Çifte Şans 1-0", p_iy_10, p_iy_10 * 0.94, "İlk Yarı", 3.5),
+            ("1. Yarı Çifte Şans 0-2", p_iy_02, p_iy_02 * 0.94, "İlk Yarı", 3.5),
+            ("2. Yarı Daha Fazla Gol Olur", p_2y_fazla, p_2y_fazla * 0.92, "Yarı Özel", 3.5),
+            ("MS 1 (Ev Kazanır)", p_1, piyasa_p1, "Taraf", 0.0),
+            ("MS 2 (Deplasman Kazanır)", p_2, piyasa_p2, "Taraf", 0.0),
+            ("Çifte Şans 1-0", p_1 + p_x, piyasa_1x, "Çifte Şans", 1.0),
+            ("Çifte Şans 0-2", p_x + p_2, piyasa_x2, "Çifte Şans", 1.0),
+            ("2.5 Gol Üst", p_u25, p_u25 * 0.95, "Gol Alt/Üst", 1.5),
+            ("2.5 Gol Alt", p_a25, p_a25 * 0.95, "Gol Alt/Üst", 1.5),
+            ("3.5 Gol Alt", p_a35, p_a35 * 0.94, "Gol Alt/Üst", 1.5),
+            ("KG Var", p_kg_var, p_kg_var * 0.95, "KG Var/Yok", 1.5),
+            ("KG Yok", p_kg_yok, p_kg_yok * 0.95, "KG Var/Yok", 1.5),
+            ("İY 0.5 Gol Üst", p_iy_u05, p_iy_u05 * 0.96, "İlk Yarı", 1.0),
         ]
 
-        mac_adaylari = []
-        for market_adi, hist_p, iddaa_orani, kategori, max_oran, hist_w, bonus in aday_marketler:
-            if iddaa_orani is None or pd.isna(iddaa_orani):
+        uygun = []
+        for ad, hist_p, piyasa_ima, kat, bonus in adaylar:
+            # 1.25 oran altini (piyasa_ima > 79.5%) kesinlikle ele
+            if piyasa_ima > 79.5 or piyasa_ima < 52.0:
                 continue
-            oran_deger = float(iddaa_orani)
-            if oran_deger < min_oran or oran_deger > max_oran:
-                continue
-
-            buro_ima = round((1.0 / oran_deger) * 100, 1)
-            # Buro marjindan arindirilmis piyasa ihtimali + favori/tempo kalibrasyonu
-            piyasa_p = min(93.0, (1.0 / oran_deger) * 100.0 + bonus)
-
-            # Tarihsel veri ile piyasa arasinda asiri ucurum varsa (yanlis barem vb.) ele
-            if abs(hist_p - buro_ima) > 22.0:
-                continue
-
-            kalibre_yuzde = round((hist_p * hist_w) + (piyasa_p * (1.0 - hist_w)), 1)
-            if kalibre_yuzde >= min_yuzde:
-                value_fark = round(kalibre_yuzde - buro_ima, 1)
-                mac_adaylari.append({
+            model_p = round(hist_p, 1)
+            if min_yuzde <= model_p <= 94.0:
+                tekrar_cezasi = tercih_sayac.get(ad, 0) * 3.0
+                skor = model_p + bonus - tekrar_cezasi
+                uygun.append({
                     "Row_Index": idx_row,
                     "Saat": row["Saat"],
                     "Tarih": row["Tarih"],
                     "Lig": row["Lig"],
                     "Mac_Adi": row["Mac_Adi"],
-                    "Kategori": kategori,
-                    "Banko_Tercih": market_adi,
-                    "Ihtimal_%": kalibre_yuzde,
-                    "Iddaa_Orani": oran_deger,
-                    "Buro_Ima_%": buro_ima,
-                    "Value_Fark": value_fark,
-                    "MS_Oranlar": f"{r1:.2f} / {rx:.2f} / {r2:.2f}",
+                    "Kategori": kat,
+                    "Banko_Tercih": ad,
+                    "Ihtimal_%": model_p,
+                    "Value_Fark": round(model_p - piyasa_ima, 1),
+                    "_skor": skor,
                 })
 
-        # Bir mac icin en rasyonel ve yuksek ihtimalli 1 ana firsati al (sayfayi ayni macla bogma)
-        if mac_adaylari:
-            mac_adaylari.sort(key=lambda x: (x["Ihtimal_%"], x["Value_Fark"]), reverse=True)
-            banko_listesi.append(mac_adaylari[0])
+        if uygun:
+            uygun.sort(key=lambda x: x["_skor"], reverse=True)
+            secilen = uygun[0]
+            tercih_sayac[secilen["Banko_Tercih"]] = tercih_sayac.get(secilen["Banko_Tercih"], 0) + 1
+            secilen.pop("_skor", None)
+            banko_listesi.append(secilen)
 
     if not banko_listesi:
         return pd.DataFrame()
 
-    sonuc_df = pd.DataFrame(banko_listesi)
-    return sonuc_df.sort_values(by=["Ihtimal_%", "Value_Fark"], ascending=[False, False]).reset_index(drop=True)
+    return pd.DataFrame(banko_listesi).sort_values(by=["Ihtimal_%", "Value_Fark"], ascending=[False, False]).reset_index(drop=True)
 
 
 def gunun_geri_donus_radari(df_gecmis, df_gunluk):
@@ -242,7 +349,9 @@ def gunun_geri_donus_radari(df_gecmis, df_gunluk):
 
     liste = []
     for idx_row, row in df_gunluk.iterrows():
-        r1, rx, r2 = float(row["Oran_1"]), float(row["Oran_X"]), float(row["Oran_2"])
+        r1, rx, r2, _ = takim_gecmisi_ve_oran_tahmini(
+            df_gecmis, row["Ev"], row["Dep"], row.get("Oran_1"), row.get("Oran_X"), row.get("Oran_2")
+        )
         dist = np.sqrt(
             (np.log(o1_arr) - np.log(r1)) ** 2
             + (np.log(ox_arr) - np.log(rx)) ** 2
@@ -257,13 +366,9 @@ def gunun_geri_donus_radari(df_gecmis, df_gunluk):
         p_1_2 = round(float(((iy_sub == "H") & (ms_sub == "A")).mean() * 100), 1)
 
         if p_2_1 >= p_1_2:
-            tercih = "İY/MS 2/1"
-            en_yuksek = p_2_1
-            oran = row.get("Oran_2_1")
+            tercih, en_yuksek = "İY/MS 2/1", p_2_1
         else:
-            tercih = "İY/MS 1/2"
-            en_yuksek = p_1_2
-            oran = row.get("Oran_1_2")
+            tercih, en_yuksek = "İY/MS 1/2", p_1_2
 
         liste.append({
             "Row_Index": idx_row,
@@ -274,19 +379,13 @@ def gunun_geri_donus_radari(df_gecmis, df_gunluk):
             "Ihtimal_%": en_yuksek,
             "2/1_%": p_2_1,
             "1/2_%": p_1_2,
-            "Oran": float(oran) if pd.notna(oran) and float(oran) >= 1.25 else None,
         })
 
     return pd.DataFrame(liste).sort_values("Ihtimal_%", ascending=False).head(10).reset_index(drop=True)
 
 
 def aktif_modelleri_bul(client):
-    oncelikli = [
-        "gemini-3.0-flash",
-        "gemini-3-flash",
-        "gemini-3-flash-preview",
-        "gemini-3.1-pro-preview",
-    ]
+    oncelikli = ["gemini-3.0-flash", "gemini-3-flash", "gemini-3-flash-preview", "gemini-3.1-pro-preview"]
     try:
         for m in client.models.list():
             ad = getattr(m, "name", "").replace("models/", "")
@@ -297,17 +396,22 @@ def aktif_modelleri_bul(client):
     return oncelikli
 
 
-def _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.75):
+def _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.72, gorsel_baytlari=None):
     client = genai.Client(api_key=api_key.strip())
     aday_modeller = aktif_modelleri_bul(client)
     son_hata = ""
+
+    icerik = [prompt]
+    if gorsel_baytlari:
+        for mime_t, b_data in gorsel_baytlari:
+            icerik.append(types.Part.from_bytes(data=b_data, mime_type=mime_t))
 
     for model_adi in aday_modeller:
         if web_arama:
             try:
                 response = client.models.generate_content(
                     model=model_adi,
-                    contents=prompt,
+                    contents=icerik,
                     config=types.GenerateContentConfig(
                         tools=[types.Tool(google_search=types.GoogleSearch())],
                         temperature=sicaklik,
@@ -320,7 +424,7 @@ def _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.75):
         try:
             response = client.models.generate_content(
                 model=model_adi,
-                contents=prompt,
+                contents=icerik,
                 config=types.GenerateContentConfig(temperature=sicaklik),
             )
             return response.text
@@ -331,157 +435,129 @@ def _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.75):
     return f"HATA: Gemini API yanıt vermedi.\nDetay: {son_hata}"
 
 
-def gemini_mac_analizi(api_key, mac_bilgisi, istatistikler, tum_iddaa_marketleri, kullanici_notu=""):
+def gemini_mac_analizi(api_key, mac_bilgisi, istatistikler, gorsel_baytlari=None, kullanici_notu=""):
     ev = mac_bilgisi.get("Ev", "")
     dep = mac_bilgisi.get("Dep", "")
     tarih = mac_bilgisi.get("Tarih", "")
     saat = mac_bilgisi.get("Saat", "")
     lig = mac_bilgisi.get("Lig", "")
 
-    market_ozeti_str = "Özel market detayı çekilemedi."
-    if tum_iddaa_marketleri:
-        market_ozeti_str = "\n".join([f"- {m['Market']}: {m['Secenekler']}" for m in tum_iddaa_marketleri[:45]])
+    gorsel_notu = (
+        "KULLANICI BU MAÇA AİT İDDAA.COM MARKET EKRAN GÖRÜNTÜLERİNİ EKLEDİ! Görsellerdeki açık marketleri tek tek incele ve en rasyonel seçenekleri doğrudan oradan seç."
+        if gorsel_baytlari
+        else "Aşağıdaki İddaa.com Resmi Market Kataloğu'ndaki zengin seçeneklerin tamamını değerlendir."
+    )
 
     prompt = f"""
-Sen yıllardır futbolun içinde olan, maçları robot gibi değil gerçek bir futbol aklı ve rasyonel bir bahisçi gözüyle okuyan usta bir analistsin.
-Elinde 235.813 maçlık dev veri havuzu, güncel İddaa oranları ve Google Arama gücü var.
+Sen yıllardır futbolun içinde olan, maçları robot gibi değil gerçek bir futbol aklı ve rasyonel bir analist gözüyle okuyan usta bir yorumcusun.
+Elinde 235.813+ maçlık güncel tarihsel veri havuzu, İddaa.com'un tüm özel/kombo market kataloğu ve Google Arama gücü var.
 
-### NASIL DÜŞÜNMEN GEREKİYOR? (RAHAT, RASYONEL VE GERÇEKÇİ OL):
-1. **Bütünsel Sentez:** Sadece kuru oranlara bakma; takımların son haftalardaki formunu, kadro kalitesi ve popülaritesini, maçın psikolojik ağırlığını (şampiyonluk yarışı, küme düşme stresi, derbi gerilimi, teknik direktör değişikliği, Avrupa kupası yorgunluğu, iç saha taraftar baskısı) ve sakat/cezalı eksikleri bir arada değerlendir.
-2. **Popülarite & Gerçekçilik:** Bariz favori olan ve sahada oyunu domine edecek büyük bir takıma sırf farklılık olsun diye saçma sapan korner/kart önerisi verme! Rasyonel ol; maç `MS 1` veya `MS 1 & 1.5 Üst` veya `2.5 Gol Üst` kokuyorsa doğrudan en mantıklı, en kazançlı futbol tercihlerini söyle.
-3. **Minimum Oran 1.25 Kuralı:** Önerdiğin HİÇBİR tercihin oranı **1.25'in altında OLAMAZ** (`>= 1.25`).
-4. **3 Kademeli Banko Kuralı:**
-   - Ana Banko kutusunda değerlendirmenin özeti olarak **1. Banko** (en düşük oranlı en güvenli liman, örn. 1.28), **2. Banko** (bir tık daha yüksek oranlı rasyonel tercih, örn. 1.42) ve **3. Banko** (daha yüksek oranlı değer tercihi, örn. 1.78) yaz.
-   - Her birinin **bahis türünü**, **oranını (`1.25 <= Oran 1 < Oran 2 < Oran 3`)** ve **gerçekçi tutma ihtimalini (%)** açıkça belirt.
-5. **Tutarlılık:** Maça 2.5 Üst diyorsan İY 1.5 Alt deme; verdiğin en olası 2 skor da ana tercihlerinle birebir örtüşsün.
-6. **Doğal Üslup:** Nihai tercihlerini ***kalın ve italik*** (`***Tercih***`) yaz. Robot gibi klişe cümleler kurma, samimi ve keskin analiz yap. Oyuncu gol/asist bahsi önerme.
+{IDDAA_TAM_KATALOG}
+
+### KESİN KURALLAR:
+1. **ASLA ORAN YAZMA:** Çıktıda hiçbir bahis oranı (örneğin 1.35, 1.80, Oran: vb.) YAZMA! Sadece net İddaa.com tercihini ve tahmini tutma ihtimalini (%) belirt.
+2. **1.25 ORAN ALTI DEĞER YASAĞI:** Gerçek piyasa değeri 1.25 oranın altında kalan (yani %80'den fazla bariz kesinlik taşıyan, örneğin çok güçlü favoriye düz MS 1 veya 1.5 Üst gibi) aşırı basit ve değersiz tahminleri KESİNLİKLE önerme!
+3. **TEKRARA DÜŞME & ZENGİN İDDAA MARKETLERİ KULLAN:**
+   - Kolaycılığa kaçıp her maça düz "MS 1", "1.5 Üst", "KG Var" yazma!
+   - {gorsel_notu}
+   - Maçın senaryosuna göre İddaa.com kataloğundaki akıllı marketleri kullan: örneğin *MS 1 ve 1.5 Üst*, *MS 2 ve KG Var*, *Ev Sahibi 1.5 Gol Üst*, *Deplasman Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *Herhangi Bir Yarı Berabere Biter*, *İlk Golü Ev/Dep Atar*, *1. Yarı Çifte Şans 1-0 / 0-2*, *Handikaplı Maç Sonucu*, *[Takım] 1+ Gol, 5+ Korner*, *3+ Gol, 9+ Korner*, *00:00-30:00 Gol Olur* veya *Oyuncu Gol Atar ([Golcü Adı])*.
+4. **3 Kademeli Banko Sıralaması (Çeşitli & Katmanlı):**
+   - **1. Banko:** En yüksek ihtimalli sağlam tercih (en az 1.25 oran değerinde; örn. *Ev Sahibi Yarı Kazanır (Evet)*, *1. Yarı Çifte Şans*, *Ev/Dep 1.5 Üst* veya *MS 1/2 ve 1.5 Üst*).
+   - **2. Banko:** Farklı bir market kategorisinden dengeli ve akıllı tercih (örn. *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *MS 1/2 ve KG Var* veya *İlk Golü X Atar*).
+   - **3. Banko:** En yüksek kazanç değerine sahip özel/kombo tercih (örn. *Handikaplı MS*, *[Takım] 1+ Gol, 5+ Korner*, *3+ Gol, 9+ Korner* veya *Oyuncu Gol Atar*).
+5. **Bütünsel Sentez:** Güncel form, psikolojik durum, sakat/cezalı eksikler ve tarihsel havuzu harmanla. Nihai tercihleri ***kalın ve italik*** (`***Tercih***`) yaz. Köşeli parantez (`[...]`) bırakma.
 
 ### MAÇ BİLGİLERİ
-- Karşılaşma: {ev} vs {dep} | Lig: {lig} | Tarih/Saat: {tarih} {saat}
-- İddaa Oranları -> MS1: {mac_bilgisi.get('Oran_1')} | MSX: {mac_bilgisi.get('Oran_X')} | MS2: {mac_bilgisi.get('Oran_2')}
-- Çifte Şans -> 1X: {mac_bilgisi.get('Oran_1X')} | X2: {mac_bilgisi.get('Oran_X2')} | 12: {mac_bilgisi.get('Oran_12')}
-- Gol Oranları -> 1.5Ü: {mac_bilgisi.get('Oran_Ust15')} | 2.5A/Ü: {mac_bilgisi.get('Oran_Alt25')}/{mac_bilgisi.get('Oran_Ust25')} | KG V/Y: {mac_bilgisi.get('Oran_KG_Var')}/{mac_bilgisi.get('Oran_KG_Yok')}
+- Karşılaşma: {ev} vs {dep} | Lig: {lig} | Tarih/Saat (TSİ): {tarih} {saat}
+- Takım & H2H Havuz Özeti: {istatistikler.get('Takim_Ozet', '')}
 - Kullanıcı Notu: {kullanici_notu if kullanici_notu else "Yok"}
 
-### GEÇMİŞ 235.813 MAÇTAN EN BENZER 250 MAÇIN REFERANS VERİSİ
-- MS Dağılımı: MS 1 %{istatistikler['MS']['Gercek_1_%']} (Büro: %{istatistikler['MS']['Buro_1_%']}) | MS X %{istatistikler['MS']['Gercek_X_%']} | MS 2 %{istatistikler['MS']['Gercek_2_%']}
-- Gol Ortalaması: {istatistikler['Gol']['Ort_Toplam_Gol']} gol | 1.5 Üst: %{istatistikler['Gol']['MS_15_Ust_%']} | 2.5 Üst: %{istatistikler['Gol']['MS_25_Ust_%']} | 2.5 Alt: %{istatistikler['Gol']['MS_25_Alt_%']}
-- İY/2Y & KG: İY 0.5 Üst %{istatistikler['IY_Gol']['IY_05_Ust_%']} | 2. Yarı 0.5 Üst %{istatistikler['IY_Gol']['IY2_05_Ust_%']} | KG Var %{istatistikler['KG']['KG_Var_%']}
+### TARİHSEL HAVUZDAN EN BENZER 250 MAÇIN VERİSİ
+- MS Dağılımı: MS 1 %{istatistikler['MS']['Gercek_1_%']} | MS X %{istatistikler['MS']['Gercek_X_%']} | MS 2 %{istatistikler['MS']['Gercek_2_%']}
+- Gol & Takım Gol: Ort. {istatistikler['Gol']['Ort_Toplam_Gol']} gol | 2.5 Üst %{istatistikler['Gol']['MS_25_Ust_%']} | 2.5 Alt %{istatistikler['Gol']['MS_25_Alt_%']} | Gol 2-3 %{istatistikler['Gol']['Gol_2_3_%']} | Ev 1.5Ü %{istatistikler['Gol']['Ev_15_Ust_%']} | Dep 1.5Ü %{istatistikler['Gol']['Dep_15_Ust_%']}
+- Kombo & Yarı: MS1+1.5Ü %{istatistikler['Kombo']['MS1_15U_%']} | MS2+1.5Ü %{istatistikler['Kombo']['MS2_15U_%']} | MS1+KGV %{istatistikler['Kombo']['MS1_KGV_%']} | Herhangi Yarı X %{istatistikler['Kombo']['Herhangi_Yari_X_%']} | 2. Yarı Fazla Gol %{istatistikler['Kombo']['Ikinci_Yari_Fazla_%']}
+- İY & KG: İY 0.5 Üst %{istatistikler['IY_Gol']['IY_05_Ust_%']} | 2Y 0.5 Üst %{istatistikler['IY_Gol']['IY2_05_Ust_%']} | KG Var %{istatistikler['KG']['KG_Var_%']}
 - Korner / Kart Ortalaması: Korner {istatistikler['Korner'].get('Ort_Toplam_Korner', '-')} | Kart {istatistikler['Kart'].get('Ort_Toplam_Kart', '-')}
 - Arşivdeki En Sık 2 Skor: {istatistikler['En_Sik_2_Skor']}
 
-### İDDAA.COM AÇIK ÖZEL MARKETLER
-{market_ozeti_str}
+### GOOGLE ARAMA İLE CANLI ARAŞTIRMA
+Web'de "{ev} {dep} {tarih}" maçını ara; güncel form, muhtemel 11'ler, golcü oyuncular, sakat/cezalı eksikler ve atmosferi doğrula.
 
-### GOOGLE ARAMA İLE YAPMAN GEREKEN CANLI ARAŞTIRMA
-Web'de "{ev} {dep} {tarih}" maçını ara; güncel form, psikolojik durum, sakat/cezalı eksikler ve atmosferi bütünsel şekilde analiz et.
-
-### ÇIKTI FORMATI (TAM OLARAK BU 10 BAŞLIĞI KULLAN)
+### ÇIKTI FORMATI (TAM OLARAK BU 10 BAŞLIĞI KULLAN — HİÇBİR YERDE ORAN YAZMA)
 
 ### 📖 MAÇ HİKAYESİ & BÜTÜNSEL SENTEZ
-[Güncel form, psikolojik faktörler, takım kalitesi/popülaritesi, sakatlıklar ve 235.813 maçlık tarihsel davranışı harmanlayarak maçın gerçek hikayesini doğal ve akıcı bir dille anlat.]
+Güncel form, psikolojik faktörler, takım kalitesi, eksikler ve tarihsel havuzu harmanlayarak maçın gerçek hikayesini akıcı bir dille anlat.
 
 ### 🛡️ BANKO TERCİHLER
-- 1. Banko ([Bahis Türü]): ***[En sağlam tercih]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-- 2. Banko ([Bahis Türü]): ***[1. Banko'dan yüksek oranlı rasyonel tercih]*** — Oran: ***[Y.YY]*** (İhtimal: %XX)
-- 3. Banko ([Bahis Türü]): ***[2. Banko'dan yüksek oranlı değer tercihi]*** — Oran: ***[Z.ZZ]*** (İhtimal: %XX)
-[Bu üç kademeli tercih zincirinin maç senaryosuna neden tam oturduğunu 2 net cümleyle özetle.]
+- 1. Banko (İddaa Market Türü): ***Net İddaa Tercihi*** (İhtimal: %XX)
+- 2. Banko (İddaa Market Türü): ***Net İddaa Tercihi*** (İhtimal: %XX)
+- 3. Banko (İddaa Market Türü): ***Net İddaa Tercihi*** (İhtimal: %XX)
+Bu üç farklı İddaa marketinin maç senaryosuna neden tam oturduğunu 2 net cümleyle özetle.
 
 ### 💣 BEKLENEN SÜRPRİZ
-Sürpriz Senaryo ([Bahis Türü]): ***[Yüksek oranlı mantıklı sürpriz tercih]*** — Oran: ***[Z.ZZ]*** (İhtimal: %XX)
-[Maçta işler ters giderse veya sürpriz patlarsa bunun nasıl gerçekleşeceğini anlat.]
+Sürpriz Senaryo (İddaa Market Türü): ***Net Sürpriz İddaa Tercihi*** (İhtimal: %XX)
+Maçta işler ters giderse bunun sahada nasıl gerçekleşeceğini anlat.
 
 ### 🎯 BEKLENEN EN YÜKSEK İHTİMALLİ 2 SKOR
-- 1. En Olası Skor: ***[X - Y]*** (İhtimal: %XX)
-- 2. En Olası Skor: ***[A - B]*** (İhtimal: %XX)
-[Bu 2 skorun yukarıdaki banko tercihlerle neden uyumlu olduğunu 1 cümleyle açıkla.]
+- 1. En Olası Skor: ***X - Y*** (İhtimal: %XX)
+- 2. En Olası Skor: ***A - B*** (İhtimal: %XX)
+Bu 2 skorun yukarıdaki tercihlerle neden uyumlu olduğunu 1 cümleyle açıkla.
 
-### 🏆 MS & İY/MS YORUMU
-Nihai Tercih: ***[En mantıklı MS veya İY/MS tercihi]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-[Taraf dengesi, iç/dış saha psikolojisi ve maç sonu senaryosu üzerine doğal yorum.]
+### 🏆 MS & HANDİKAP / FARK YORUMU
+Nihai Tercih: ***Net Taraf, Handikap veya Fark Tercihi*** (İhtimal: %XX)
+Taraf dengesi, handikap veya galibiyet farkı senaryosu üzerine doğal yorum.
 
-### ⚽ GOL YORUMU
-Nihai Tercih: ***[En mantıklı Gol Alt/Üst tercihi]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-[İki takımın hücum/savunma temposu ve gol beklentisi üzerine doğal yorum.]
+### ⚽ GOL, TAKIM GOL & KOMBO YORUMU
+Nihai Tercih: ***Net Gol Aralığı, Takım Gol veya MS+Gol Kombosu*** (İhtimal: %XX)
+İki takımın hücum/savunma temposu üzerine doğal yorum.
 
-### ⏱️ İLK YARI / 2. YARI YORUMU
-Nihai Tercih: ***[Ana gol yönüyle tutarlı en mantıklı devre tercihi]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-[Maçın ilk yarı kontrollü mü yoksa tempolu mu başlayacağı, ikinci yarıda çözülüp çözülmeyeceği üzerine yorum.]
+### ⏱️ YARI SONUCU & YARI BAZLI GOLLER YORUMU
+Nihai Tercih: ***Net Yarı Kazanır, Yarı Çifte Şans veya Hangi Yarıda Fazla Gol Tercihi*** (İhtimal: %XX)
+İlk yarı ve ikinci yarı temposu üzerine yorum.
 
-### 🤝 KG VAR / YOK YORUMU
-Nihai Tercih: ***[KG Var veya KG Yok]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-[İki takımın birbirine gol atma ihtimali üzerine gerçekçi yorum.]
+### 🤝 KG VAR / YOK & İLK GOL YORUMU
+Nihai Tercih: ***Net KG Kombosu veya İlk Golü Hangi Takım Atar Tercihi*** (İhtimal: %XX)
+Karşılıklı gol ve ilk gol senaryosu üzerine gerçekçi yorum.
 
-### 🚩 KORNER YORUMU
-Nihai Tercih: ***[Gerçekten değer varsa korner tercihi, yoksa en güvenli korner bandı]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-[Kanat oyunu ve baskı temposu üzerinden kısa, rasyonel korner yorumu.]
+### 🚩 KORNER & KARŞILAŞMA KOMBO YORUMU
+Nihai Tercih: ***Net Korner Özel veya Gol+Korner Kombo Tercihi*** (İhtimal: %XX)
+Kanat oyunu ve baskı temposu üzerinden kısa, rasyonel yorum.
 
-### 🟨 KART YORUMU
-Nihai Tercih: ***[Derbi/sertlik durumuna göre mantıklı kart tercihi]*** — Oran: ***[X.XX]*** (İhtimal: %XX)
-[Maçın gerginliği ve hakem/sertlik beklentisi üzerine kısa, rasyonel kart yorumu.]
+### 🟨 KARŞILAŞMA ÖZEL / OYUNCU GOL YORUMU
+Nihai Tercih: ***Net Karşılaşma Özel veya Oyuncu Gol Atar Tercihi*** (İhtimal: %XX)
+Maçın özel istatistikleri, gol dakikaları veya formda golcüsü üzerine kısa yorum.
 """
-    return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.72)
+    return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.74, gorsel_baytlari=gorsel_baytlari)
 
 
-def sansli_mac_oner(api_key, df_gecmis, df_ana_ligler, tum_marketler_fonksiyonu):
+def sansli_mac_oner(api_key, df_gecmis, df_ana_ligler):
     if df_ana_ligler.empty:
-        return None, "5 Büyük Lig + Türkiye Süper Lig bülteninde şu an aktif maç bulunamadı."
+        return None, "Seçili havuzda şu an aktif maç bulunamadı."
 
     aday_havuz = df_ana_ligler.head(25)
     secilen_row = aday_havuz.iloc[random.randint(0, len(aday_havuz) - 1)].to_dict()
-
-    ozet, _ = benzer_maclari_analiz_et(
-        df_gecmis,
-        secilen_row["Oran_1"],
-        secilen_row["Oran_X"],
-        secilen_row["Oran_2"],
-        ekstra_oranlar=secilen_row,
-    )
-    tum_marketler = tum_marketler_fonksiyonu(secilen_row.get("Kod", ""))
-
-    acik_secenekler = []
-    temel_harita = [
-        ("Maç Sonucu 1", secilen_row.get("Oran_1")),
-        ("Maç Sonucu X", secilen_row.get("Oran_X")),
-        ("Maç Sonucu 2", secilen_row.get("Oran_2")),
-        ("Çifte Şans 1-X", secilen_row.get("Oran_1X")),
-        ("Çifte Şans X-2", secilen_row.get("Oran_X2")),
-        ("Çifte Şans 1-2", secilen_row.get("Oran_12")),
-        ("1.5 Gol Üst", secilen_row.get("Oran_Ust15")),
-        ("2.5 Gol Üst", secilen_row.get("Oran_Ust25")),
-        ("2.5 Gol Alt", secilen_row.get("Oran_Alt25")),
-        ("3.5 Gol Üst", secilen_row.get("Oran_Ust35")),
-        ("KG Var", secilen_row.get("Oran_KG_Var")),
-        ("KG Yok", secilen_row.get("Oran_KG_Yok")),
-        ("İY 0.5 Gol Üst", secilen_row.get("Oran_IY_Ust05")),
-    ]
-    for ad, od in temel_harita:
-        if od is not None and pd.notna(od) and float(od) >= 1.25:
-            acik_secenekler.append(f"{ad}: {float(od):.2f}")
-
-    for m in tum_marketler[:30]:
-        for sec_ad, od in m["Ham_Secenekler"]:
-            if od >= 1.25:
-                acik_secenekler.append(f"{m['Market']} -> {sec_ad}: {od:.2f}")
+    ozet, _ = benzer_maclari_analiz_et(df_gecmis, secilen_row.get("Oran_1"), secilen_row.get("Oran_X"), secilen_row.get("Oran_2"), ekstra_oranlar=secilen_row)
 
     prompt = f"""
 Kullanıcı "Bugün Şanslı Hissediyorum" butonuna bastı!
-Maç: {secilen_row['Mac_Adi']} ({secilen_row['Lig']} — {secilen_row['Tarih']} {secilen_row['Saat']})
-Tarihsel Veri Özeti: MS 1 %{ozet['MS']['Gercek_1_%']} | MS X %{ozet['MS']['Gercek_X_%']} | MS 2 %{ozet['MS']['Gercek_2_%']} | 2.5 Üst %{ozet['Gol']['MS_25_Ust_%']} | KG Var %{ozet['KG']['KG_Var_%']}
-İddaa'da Açık Olan (>= 1.25 Oranlı) Seçenekler:
-{chr(10).join(acik_secenekler[:55])}
+Maç: {secilen_row['Mac_Adi']} ({secilen_row['Lig']} — {secilen_row['Tarih']} {secilen_row['Saat']} TSİ)
+Tarihsel Veri: MS 1 %{ozet['MS']['Gercek_1_%']} | MS X %{ozet['MS']['Gercek_X_%']} | MS 2 %{ozet['MS']['Gercek_2_%']} | 2.5 Üst %{ozet['Gol']['MS_25_Ust_%']} | KG Var %{ozet['KG']['KG_Var_%']} | Ev 1.5Ü %{ozet['Gol']['Ev_15_Ust_%']} | Dep 1.5Ü %{ozet['Gol']['Dep_15_Ust_%']}
 
-KURAL: Kesinlikle 1.25 altı oran önerme. Oyuncu bahsi önerme. Popüler, mantıklı ve kazanç ihtimali yüksek tek bir rasyonel tercih seç ve ***kalın ve italik*** yaz.
-Çıktıyı tam olarak şu formatta yaz:
-- Şanslı Tercih: ***[Seçilen Bahis]*** — Oran: ***[İddaa Oranı]***
-- Tutma İhtimali: %[Tahmini İhtimal]
-- Neden Bu Seçim? [Güncel form + psikolojik durum + tarihsel istatistik sentezini samimi, akıcı 3 cümlede anlat.]
+{IDDAA_TAM_KATALOG}
+
+KURALLAR:
+1. Çıktıda HİÇBİR ORAN YAZMA (sadece İddaa.com tercihi ve % ihtimal yaz).
+2. Gerçek piyasa değeri 1.25 oran altında kalan (%80+ aşırı basit) tercihleri seçme. Düz "MS 1" veya "1.5 Üst" yerine İddaa.com kataloğundaki akıllı bir market seç (örn. *MS 1 ve 1.5 Üst*, *Ev/Dep 1.5 Gol Üst*, *Ev/Dep Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *[Takım] 1+ Gol, 5+ Korner* vb.) ve ***kalın ve italik*** yaz.
+3. Çıktıyı tam olarak şu formatta yaz:
+- Şanslı İddaa Tercihi: ***Seçilen Net İddaa Tercihi***
+- Tutma İhtimali: %XX
+- Neden Bu Seçim? Güncel form, psikolojik durum ve tarihsel istatistik sentezini samimi, akıcı 3 cümlede anlat.
 """
-    yorum = _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.78)
+    yorum = _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.76)
     return secilen_row, yorum
 
 
-def bolgesel_kuponlar_uret(api_key, df_gecmis, df_hedef_bulten, bolge_adi="5 Büyük Lig + Türkiye Süper Lig"):
+def bolgesel_kuponlar_uret(api_key, df_gecmis, df_hedef_bulten, bolge_adi="5 Büyük Lig + Süper Lig & UEFA"):
     if df_hedef_bulten.empty:
         return "Bu kategori için şu an aktif maç bulunamadı."
 
@@ -495,32 +571,24 @@ def bolgesel_kuponlar_uret(api_key, df_gecmis, df_hedef_bulten, bolge_adi="5 Bü
     gol_arr = valid["Toplam_Gol"].values
 
     ozet_adaylar = []
-    for _, row in df_hedef_bulten.head(85).iterrows():
-        r1, rx, r2 = float(row["Oran_1"]), float(row["Oran_X"]), float(row["Oran_2"])
+    for _, row in df_hedef_bulten.head(80).iterrows():
+        r1, rx, r2, _ = takim_gecmisi_ve_oran_tahmini(
+            df_gecmis, row["Ev"], row["Dep"], row.get("Oran_1"), row.get("Oran_X"), row.get("Oran_2")
+        )
         dist = np.sqrt(
             (np.log(o1_arr) - np.log(r1)) ** 2
             + (np.log(ox_arr) - np.log(rx)) ** 2
             + (np.log(o2_arr) - np.log(r2)) ** 2
         )
         idx = np.argpartition(dist, MAKS_ORNEKLEM)[:MAKS_ORNEKLEM]
-
-        ms_sub = ms_arr[idx]
-        iy_sub = iy_arr[idx]
-        kg_sub = kg_arr[idx]
-        gol_sub = gol_arr[idx]
+        ms_sub, iy_sub, kg_sub, gol_sub = ms_arr[idx], iy_arr[idx], kg_arr[idx], gol_arr[idx]
 
         ozet_adaylar.append({
             "Tarih": row["Tarih"],
             "Saat": row["Saat"],
             "Lig": row["Lig"],
             "Mac": row["Mac_Adi"],
-            "MS_Oran": f"1:{r1} | X:{rx} | 2:{r2}",
-            "1.5U": row.get("Oran_Ust15"),
-            "2.5U": row.get("Oran_Ust25"),
-            "2.5A": row.get("Oran_Alt25"),
-            "KGV": row.get("Oran_KG_Var"),
             "1/X/2_%": f"%{(ms_sub=='H').mean()*100:.0f}/%{(ms_sub=='D').mean()*100:.0f}/%{(ms_sub=='A').mean()*100:.0f}",
-            "U15_%": round((gol_sub >= 2).mean() * 100, 1),
             "U25_%": round((gol_sub >= 3).mean() * 100, 1),
             "KGV_%": round(kg_sub.mean() * 100, 1),
             "2/1_%": round(((iy_sub == "A") & (ms_sub == "H")).mean() * 100, 1),
@@ -532,23 +600,30 @@ def bolgesel_kuponlar_uret(api_key, df_gecmis, df_hedef_bulten, bolge_adi="5 Bü
     prompt = f"""
 Sen rasyonel düşünen usta bir kupon stratejistisin.
 BÖLGE HAVUZU: {bolge_adi}
-KESİN KURAL: Seçtiğin hiçbir maçın oranı 1.25'in altında OLAMAZ! Nihai maç tercihlerini ***kalın ve italik*** yaz. Popüler ve mantıklı maçları (MS 1, MS 2, KG Var, 2.5 Üst, Çifte Şans vb.) gerçek form ve psikolojik durumla sentezle.
 
-Havuzdaki Aktif Maçlar:
+{IDDAA_TAM_KATALOG}
+
+KESİN KURALLAR:
+1. Çıktıda HİÇBİR ORAN YAZMA (oran rakamı veya Toplam Oran satırı yazma; sadece maç, saat, İddaa.com tercihi ve tutma ihtimali % yaz).
+2. Gerçek piyasa değeri 1.25 oran altında kalan (%80+ aşırı basit) tercihleri KESİNLİKLE seçme.
+3. **TEKRARA DÜŞME:** Kuponlardaki maçların tamamına düz MS 1 / 2.5 Üst yazma! İddaa.com kataloğundaki zengin marketleri karıştır: örneğin *MS 1 ve 1.5 Üst*, *Ev/Dep 1.5 Gol Üst*, *Ev/Dep Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *MS 1/2 ve KG Var*, *2. Yarı Daha Fazla Gol Olur*, *[Takım] 1+ Gol, 5+ Korner*, *3+ Gol, 9+ Korner*, *Handikaplı MS* gibi çeşitli marketler kullan.
+4. Nihai maç tercihlerini ***kalın ve italik*** yaz.
+
+Havuzdaki Aktif Maçlar (TSİ):
 {aday_df.to_string(index=False)}
 
 GÖREVİN:
-Google Arama ile seçeceğin takımların güncel durumunu doğrula ve bu havuzdan 3 FARKLI KUPON oluştur:
+Google Arama ile takımların güncel durumunu doğrula ve 3 FARKLI KUPON oluştur:
 
-### 1️⃣ İDEAL KUPON (Yüksek Güvenli & Rasyonel — 3 Maç)
-- Formu, kalitesi ve tarihsel verisi birbirini doğrulayan, en az 1.25 oranlı 3 sağlam seçim.
+### 1️⃣ İDEAL KUPON (Yüksek Güvenli & Akıllı İddaa Seçimleri — 3 Maç)
+- Formu, kalitesi ve tarihsel verisi birbirini doğrulayan 3 sağlam ve çeşitli İddaa seçimi.
 
 ### 2️⃣ KOMBİNE / VALUE KUPON (Orta Risk & Yüksek Değer — 3-4 Maç)
-- KG Var, 2.5 Üst, 2.5 Alt veya taraf/çifte şans kombinasyonlarından oluşan akıllı kupon.
+- MS+Gol komboları, Takım Gol, Yarı Bazlı Goller ve Gol+Korner kombolarından oluşan akıllı kupon.
 
-### 3️⃣ BOMBA / SÜRPRİZ KUPON (2/1, 1/2, MSX & Yüksek Oran — 3 Maç)
-- Geri dönüş (2/1 - 1/2) veya beraberlik/sürpriz galibiyet sinyali güçlü yüksek oranlı kupon.
+### 3️⃣ BOMBA / SÜRPRİZ KUPON (2/1, 1/2, Handikap & Yüksek Değer — 3 Maç)
+- Geri dönüş (İY/MS 2/1 - 1/2), MS+KG veya fark/sürpriz sinyali güçlü kupon.
 
-Her maç için: Maç Adı, Saat, ***Tercih***, İddaa Oranı, Tutma İhtimali (%) ve insani, akıcı sentez gerekçesini yaz. Altına Tahmini Toplam Oran ekle.
+Her maç için: Maç Adı, Saat (TSİ), ***Net İddaa.com Tercihi***, Tutma İhtimali (%) ve insani, akıcı sentez gerekçesini yaz.
 """
     return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.75)
