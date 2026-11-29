@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import requests
 import pandas as pd
+from sofascore_motoru import sofascore_gunluk_etkinlikler, _takim_eslesme_skoru
 
 TR_TZ = timezone(timedelta(hours=3))
 
@@ -8,6 +9,7 @@ KOLONLAR = [
     "Kod", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
     "Lig", "Bes_Buyuk_TR", "Ev", "Dep", "Mac_Adi",
     "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25", "Nesine_Marketler",
+    "sofa_event_id", "sofa_home_id", "sofa_away_id", "sofa_ut_id", "sofa_season_id",
 ]
 
 GUN_ISIMLERI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
@@ -66,11 +68,6 @@ def _nesine_tarih_coz(ev):
 
 
 def _nesine_marketleri_coz(ma_listesi):
-    """
-    Nesine MA (Market Array) listesinden gercek oranlari cikarir.
-    Oran_1, Oran_X, Oran_2 benzerlik motoru icin saklanir;
-    Nesine_Marketler sozlugune yalnizca orani >= 1.25 olan marketler alinir.
-    """
     o1 = ox = o2 = ou25 = None
     marketler = {}
 
@@ -194,23 +191,25 @@ def _nesine_ham_veri_cek():
 
 def nesine_bulten_getir():
     """
-    Dogrudan Nesine.com canli bulteninden tum futbol maclarini ve
-    gercek oranlarini Turkiye saatine (TSI / UTC+3) gore ceker.
+    Nesine.com canli bultenindeki tum maclari ve gercek oranlari ceker;
+    ayni anda her maci Sofascore etkinlik ID ve takim/sezon ID'leriyle eslestirir.
     """
     simdi = simdi_tr()
     bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
     bitis_tr = bugun_baslangic + timedelta(days=7)
 
-    ea_listesi = _nesine_ham_veri_cek()
-    if not ea_listesi:
-        return pd.DataFrame(columns=KOLONLAR)
+    # 7 gunluk Sofascore etkinlik haritasini onceden hazirla
+    sofa_havuz = []
+    for i in range(7):
+        g_str = (bugun_baslangic + timedelta(days=i)).strftime("%Y-%m-%d")
+        sofa_havuz.extend(sofascore_gunluk_etkinlikler(g_str))
 
+    ea_listesi = _nesine_ham_veri_cek()
     maclar = []
+
     for ev in ea_listesi:
         if not isinstance(ev, dict):
             continue
-
-        # Yalnizca Futbol maclari (Nesine sport type = 1)
         spor_tipi = str(ev.get("TYPE") or ev.get("GT") or "1").strip()
         if spor_tipi != "1":
             continue
@@ -228,6 +227,19 @@ def nesine_bulten_getir():
         kod = str(ev.get("C") or ev.get("CODE") or ev.get("EID") or "")
         o1, ox, o2, ou25, marketler = _nesine_marketleri_coz(ev.get("MA") or [])
 
+        # Sofascore eslestirmesi
+        s_ev_id = s_h_id = s_a_id = s_ut_id = s_sea_id = None
+        for sev in sofa_havuz:
+            sh = (sev.get("homeTeam") or {}).get("name", "")
+            sa = (sev.get("awayTeam") or {}).get("name", "")
+            if _takim_eslesme_skoru(ev_takim, sh) >= 0.5 and _takim_eslesme_skoru(dep_takim, sa) >= 0.5:
+                s_ev_id = sev.get("id")
+                s_h_id = (sev.get("homeTeam") or {}).get("id")
+                s_a_id = (sev.get("awayTeam") or {}).get("id")
+                s_ut_id = ((sev.get("tournament") or {}).get("uniqueTournament") or {}).get("id")
+                s_sea_id = (sev.get("season") or {}).get("id")
+                break
+
         maclar.append({
             "Kod": kod,
             "Mac_Zamani": dt_tr,
@@ -244,7 +256,50 @@ def nesine_bulten_getir():
             "Oran_2": o2,
             "Oran_Ust25": ou25,
             "Nesine_Marketler": marketler,
+            "sofa_event_id": s_ev_id,
+            "sofa_home_id": s_h_id,
+            "sofa_away_id": s_a_id,
+            "sofa_ut_id": s_ut_id,
+            "sofa_season_id": s_sea_id,
         })
+
+    # Eger Nesine gecici olarak bos donerse Sofascore fiksturu ile otomatik doldur
+    if not maclar and sofa_havuz:
+        for sev in sofa_havuz:
+            ts = sev.get("startTimestamp")
+            if not ts:
+                continue
+            dt_tr = datetime.fromtimestamp(float(ts), tz=timezone.utc).astimezone(TR_TZ).replace(tzinfo=None)
+            if dt_tr < simdi or dt_tr >= bitis_tr:
+                continue
+            ht = sev.get("homeTeam") or {}
+            at = sev.get("awayTeam") or {}
+            ut = (sev.get("tournament") or {}).get("uniqueTournament") or {}
+            lig_n = ut.get("name") or (sev.get("tournament") or {}).get("name") or "Genel"
+            if not ht.get("name") or not at.get("name"):
+                continue
+            maclar.append({
+                "Kod": str(sev.get("id", "")),
+                "Mac_Zamani": dt_tr,
+                "Tarih": dt_tr.strftime("%d.%m.%Y"),
+                "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
+                "Saat": dt_tr.strftime("%H:%M"),
+                "Lig": lig_n,
+                "Bes_Buyuk_TR": _ana_lig_mi(lig_n),
+                "Ev": ht["name"],
+                "Dep": at["name"],
+                "Mac_Adi": f"{ht['name']} - {at['name']}",
+                "Oran_1": None,
+                "Oran_X": None,
+                "Oran_2": None,
+                "Oran_Ust25": None,
+                "Nesine_Marketler": {},
+                "sofa_event_id": sev.get("id"),
+                "sofa_home_id": ht.get("id"),
+                "sofa_away_id": at.get("id"),
+                "sofa_ut_id": ut.get("id"),
+                "sofa_season_id": (sev.get("season") or {}).get("id"),
+            })
 
     if not maclar:
         return pd.DataFrame(columns=KOLONLAR)
