@@ -5,6 +5,12 @@ import pandas as pd
 
 TR_TZ = timezone(timedelta(hours=3))
 
+KOLONLAR = [
+    "Kod", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
+    "Lig", "Bes_Buyuk_TR", "Ev", "Dep", "Mac_Adi",
+    "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25",
+]
+
 ESPN_LIGLER = [
     ("eng.1", "İngiltere Premier Lig", True),
     ("esp.1", "İspanya La Liga", True),
@@ -41,7 +47,10 @@ ESPN_LIGLER = [
 ]
 
 GUN_ISIMLERI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+}
 
 
 def simdi_tr():
@@ -71,11 +80,10 @@ def _iso_to_tr(iso_str):
         return None
 
 
-def _espn_tek_lig_cek(slug, lig_adi, ana_lig, tarih_araligi, baslangic_tr, bitis_tr):
-    url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={tarih_araligi}&limit=200"
+def _espn_url_cek(url, lig_adi, ana_lig, baslangic_tr, bitis_tr):
     maclar = []
     try:
-        r = requests.get(url, headers=HEADERS, timeout=12)
+        r = requests.get(url, headers=HEADERS, timeout=10)
         if r.status_code != 200:
             return maclar
         veri = r.json()
@@ -93,7 +101,7 @@ def _espn_tek_lig_cek(slug, lig_adi, ana_lig, tarih_araligi, baslangic_tr, bitis
         comp = comps[0]
 
         durum = comp.get("status", {}).get("type", {}).get("state", "pre")
-        if durum != "pre":
+        if durum == "post":
             continue
 
         ev_takim = dep_takim = ""
@@ -194,20 +202,78 @@ def _sportsdb_yedek_cek(baslangic_tr, bitis_tr):
     return maclar
 
 
+def _openfootball_gelecek_cek(baslangic_tr, bitis_tr):
+    dosyalar = [
+        ("2026-27/en.1.json", "İngiltere Premier Lig"),
+        ("2026-27/es.1.json", "İspanya La Liga"),
+        ("2026-27/it.1.json", "İtalya Serie A"),
+        ("2026-27/de.1.json", "Almanya Bundesliga"),
+        ("2026-27/fr.1.json", "Fransa Ligue 1"),
+    ]
+    maclar = []
+    for yol, lig_adi in dosyalar:
+        url = f"https://raw.githubusercontent.com/openfootball/football.json/master/{yol}"
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=10)
+            if r.status_code != 200:
+                continue
+            for idx, m in enumerate(r.json().get("matches", [])):
+                d_str = str(m.get("date", "")).strip()
+                t_str = str(m.get("time") or "20:00").strip()[:5]
+                try:
+                    dt_utc = datetime.strptime(f"{d_str} {t_str}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                    dt_tr = dt_utc.astimezone(TR_TZ).replace(tzinfo=None)
+                except Exception:
+                    continue
+                if dt_tr < baslangic_tr or dt_tr >= bitis_tr:
+                    continue
+                ev_t = str(m.get("team1", "")).strip()
+                dep_t = str(m.get("team2", "")).strip()
+                if not ev_t or not dep_t:
+                    continue
+                maclar.append({
+                    "Kod": f"of_{idx}_{d_str}",
+                    "Mac_Zamani": dt_tr,
+                    "Tarih": dt_tr.strftime("%d.%m.%Y"),
+                    "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
+                    "Saat": dt_tr.strftime("%H:%M"),
+                    "Lig": lig_adi,
+                    "Bes_Buyuk_TR": True,
+                    "Ev": ev_t,
+                    "Dep": dep_t,
+                    "Mac_Adi": f"{ev_t} - {dep_t}",
+                    "Oran_1": None,
+                    "Oran_X": None,
+                    "Oran_2": None,
+                    "Oran_Ust25": None,
+                })
+        except Exception:
+            continue
+    return maclar
+
+
 def nesine_bulten_getir():
+    """
+    Turkiye saatine (UTC+3) gore tam 7 gunluk haftalik mac programini ceker.
+    """
     simdi = simdi_tr()
     bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
     bitis_tr = bugun_baslangic + timedelta(days=7)
 
-    sorgu_bas = (bugun_baslangic - timedelta(days=1)).strftime("%Y%m%d")
-    sorgu_bit = (bitis_tr + timedelta(days=1)).strftime("%Y%m%d")
-    tarih_araligi = f"{sorgu_bas}-{sorgu_bit}"
+    gun_kodlari = [(bugun_baslangic + timedelta(days=i)).strftime("%Y%m%d") for i in range(7)]
+
+    sorgu_gorevleri = []
+    for slug, lig_adi, ana_lig in ESPN_LIGLER:
+        sorgu_gorevleri.append((f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard", lig_adi, ana_lig))
+        if ana_lig:
+            for gk in gun_kodlari:
+                sorgu_gorevleri.append((f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={gk}", lig_adi, ana_lig))
 
     tum_maclar = []
-    with ThreadPoolExecutor(max_workers=12) as pool:
+    with ThreadPoolExecutor(max_workers=20) as pool:
         isler = [
-            pool.submit(_espn_tek_lig_cek, slug, lig_adi, ana_lig, tarih_araligi, simdi, bitis_tr)
-            for slug, lig_adi, ana_lig in ESPN_LIGLER
+            pool.submit(_espn_url_cek, url, lig_adi, ana_lig, simdi, bitis_tr)
+            for url, lig_adi, ana_lig in sorgu_gorevleri
         ]
         for islem in as_completed(isler):
             try:
@@ -215,11 +281,13 @@ def nesine_bulten_getir():
             except Exception:
                 pass
 
-    if not tum_maclar:
-        tum_maclar = _sportsdb_yedek_cek(simdi, bitis_tr)
+    if len(tum_maclar) < 5:
+        tum_maclar.extend(_sportsdb_yedek_cek(simdi, bitis_tr))
+    if len(tum_maclar) < 5:
+        tum_maclar.extend(_openfootball_gelecek_cek(simdi, bitis_tr))
 
     if not tum_maclar:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=KOLONLAR)
 
     df = pd.DataFrame(tum_maclar)
     df = df.drop_duplicates(subset=["Tarih", "Ev", "Dep"]).sort_values("Mac_Zamani", ascending=True).reset_index(drop=True)

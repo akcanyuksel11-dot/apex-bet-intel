@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 import pandas as pd
-from bulten_cek import nesine_bulten_getir, GUN_ISIMLERI
+from bulten_cek import nesine_bulten_getir, GUN_ISIMLERI, KOLONLAR
 from veri_guncelleyici import havuzu_guncelle_ve_birlestir
 from analiz_motoru import (
     veritabani_yukle,
@@ -147,8 +147,8 @@ def haftalik_gunleri_olustur():
 
 
 def aktif_maclar(df):
-    if df.empty:
-        return df
+    if df is None or df.empty or "Mac_Zamani" not in df.columns:
+        return pd.DataFrame(columns=KOLONLAR)
     d = df.copy()
     d["Mac_Zamani"] = pd.to_datetime(d["Mac_Zamani"], errors="coerce")
     return d[d["Mac_Zamani"] > simdi_tr()].sort_values("Mac_Zamani").reset_index(drop=True)
@@ -203,7 +203,10 @@ if "hedef_sayfa_gecis" in st.session_state:
 
 bugun_anahtar = simdi_tr().strftime("%Y-%m-%d")
 df_gecmis, eklenen_mac = cached_veritabani(False)
-df_aktif = aktif_maclar(cached_bulten(bugun_anahtar))
+ham_bulten = cached_bulten(bugun_anahtar)
+if ham_bulten.empty:
+    cached_bulten.clear()
+df_aktif = aktif_maclar(ham_bulten)
 haftalik_gunler = haftalik_gunleri_olustur()
 
 with st.sidebar:
@@ -243,6 +246,8 @@ if sayfa == MENULER[0]:
         if st.button("🍀 Bugün Şanslı Hissediyorum!", type="primary", use_container_width=True):
             if not api_key:
                 st.error("Sol menüden API Anahtarını gir!")
+            elif df_aktif.empty:
+                st.warning("Aktif maç programı henüz yüklenmedi.")
             else:
                 bugun_t = haftalik_gunler[0][0]
                 havuz = df_aktif[(df_aktif["Tarih"] == bugun_t) & (df_aktif["Bes_Buyuk_TR"] == True)].reset_index(drop=True)
@@ -263,7 +268,7 @@ if sayfa == MENULER[0]:
     sol, sag = st.columns([2.25, 1.15])
     with sol:
         if df_aktif.empty:
-            st.warning("Aktif program çekilemedi. Sol menüden 'Bülten Yenile' butonuna basabilirsin.")
+            st.warning("Şu an aktif maç bulunamadı. Sol menüdeki '🔄 Bülten Yenile' butonuna basarak tekrar deneyebilirsin.")
         else:
             f_lig, f_ara = st.columns([1.3, 1.7])
             lig_kapsam = f_lig.radio(
@@ -317,33 +322,36 @@ if sayfa == MENULER[0]:
     with sag:
         with st.container(border=True):
             st.markdown("### 🔄 Günün 2/1 & 1/2 Radarı")
-            radar_gun = st.selectbox(
-                "Gün Seçin:",
-                haftalik_gunler,
-                format_func=lambda x: x[1],
-                key="radar_gun_sec",
-            )[0]
-            r_df = df_aktif[df_aktif["Tarih"] == radar_gun].reset_index(drop=True)
-            radar_sonuc = cached_radar(df_gecmis, r_df)
-            if radar_sonuc.empty:
-                st.info("Bu gün için radar verisi bulunamadı.")
+            if df_aktif.empty:
+                st.info("Maç listesi yüklendiğinde radar otomatik aktif olur.")
             else:
-                for i, r in radar_sonuc.iterrows():
-                    st.markdown(
-                        f"**{i+1}. {r['Mac_Adi']}** (`{r['Saat']}`)\n\n"
-                        f"<span style='color:#94a3b8;font-size:11px;'>{r['Lig']}</span>\n\n"
-                        f"🎯 ***{r['Tercih']}*** — **%{r['Ihtimal_%']}** *(2/1: %{r['2/1_%']} | 1/2: %{r['1/2_%']})*",
-                        unsafe_allow_html=True,
-                    )
-                    if st.button("Maça Git", key=f"rad_{radar_gun}_{i}", use_container_width=True):
-                        if not api_key:
-                            st.error("API anahtarı gir!")
-                        else:
-                            with st.spinner("Analiz ediliyor..."):
-                                analiz_calistir(api_key, df_gecmis, r_df.iloc[int(r["Row_Index"])].to_dict(), MENULER[0])
-                            st.session_state["hedef_sayfa_gecis"] = MENULER[2]
-                            st.rerun()
-                    st.divider()
+                radar_gun = st.selectbox(
+                    "Gün Seçin:",
+                    haftalik_gunler,
+                    format_func=lambda x: x[1],
+                    key="radar_gun_sec",
+                )[0]
+                r_df = df_aktif[df_aktif["Tarih"] == radar_gun].reset_index(drop=True)
+                radar_sonuc = cached_radar(df_gecmis, r_df)
+                if radar_sonuc.empty:
+                    st.info("Bu gün için radar verisi bulunamadı.")
+                else:
+                    for i, r in radar_sonuc.iterrows():
+                        st.markdown(
+                            f"**{i+1}. {r['Mac_Adi']}** (`{r['Saat']}`)\n\n"
+                            f"<span style='color:#94a3b8;font-size:11px;'>{r['Lig']}</span>\n\n"
+                            f"🎯 ***{r['Tercih']}*** — **%{r['Ihtimal_%']}** *(2/1: %{r['2/1_%']} | 1/2: %{r['1/2_%']})*",
+                            unsafe_allow_html=True,
+                        )
+                        if st.button("Maça Git", key=f"rad_{radar_gun}_{i}", use_container_width=True):
+                            if not api_key:
+                                st.error("API anahtarı gir!")
+                            else:
+                                with st.spinner("Analiz ediliyor..."):
+                                    analiz_calistir(api_key, df_gecmis, r_df.iloc[int(r["Row_Index"])].to_dict(), MENULER[0])
+                                st.session_state["hedef_sayfa_gecis"] = MENULER[2]
+                                st.rerun()
+                        st.divider()
 
 # ==============================================================================
 # 2. BANKOLARIM (ZENGİN İDDAA MARKETLERİ & 1.25 ALTI DEĞER YASAĞI)
