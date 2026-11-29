@@ -6,7 +6,6 @@ import pandas as pd
 TR_TZ = timezone(timedelta(hours=3))
 
 ESPN_LIGLER = [
-    # 5 Buyuk Lig + Turkiye Super Lig + UEFA Kupalari
     ("eng.1", "İngiltere Premier Lig", True),
     ("esp.1", "İspanya La Liga", True),
     ("ita.1", "İtalya Serie A", True),
@@ -16,7 +15,6 @@ ESPN_LIGLER = [
     ("uefa.champions", "UEFA Şampiyonlar Ligi", True),
     ("uefa.europa", "UEFA Avrupa Ligi", True),
     ("uefa.europa.conf", "UEFA Konferans Ligi", True),
-    # Diger Avrupa & Dunya Ligleri
     ("ned.1", "Hollanda Eredivisie", False),
     ("por.1", "Portekiz Primeira Liga", False),
     ("bel.1", "Belçika Pro League", False),
@@ -109,7 +107,6 @@ def _espn_tek_lig_cek(slug, lig_adi, ana_lig, tarih_araligi, baslangic_tr, bitis
         if not ev_takim or not dep_takim:
             continue
 
-        # Arka plan piyasa kalibrasyonu icin gizli veri (arayuzde gosterilmez)
         o1 = ox = o2 = ou = None
         odds_list = comp.get("odds", [])
         if odds_list and isinstance(odds_list[0], dict):
@@ -148,4 +145,82 @@ def _sportsdb_yedek_cek(baslangic_tr, bitis_tr):
     maclar = []
     for gun_offset in range(7):
         hedef_gun = (baslangic_tr + timedelta(days=gun_offset)).strftime("%Y-%m-%d")
-        url = f"
+        url = f"https://www.thesportsdb.com/api/v1/json/3/eventsday.php?d={hedef_gun}&s=Soccer"
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=10)
+            if r.status_code != 200:
+                continue
+            events = r.json().get("events") or []
+            for ev in events:
+                ts = ev.get("strTimestamp")
+                dt_tr = _iso_to_tr(ts) if ts else None
+                if dt_tr is None:
+                    d_s = ev.get("dateEvent", "")
+                    t_s = (ev.get("strTime") or "00:00:00")[:5]
+                    try:
+                        dt_utc = datetime.strptime(f"{d_s} {t_s}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                        dt_tr = dt_utc.astimezone(TR_TZ).replace(tzinfo=None)
+                    except Exception:
+                        continue
+                if dt_tr < baslangic_tr or dt_tr >= bitis_tr:
+                    continue
+                ev_t = str(ev.get("strHomeTeam", "")).strip()
+                dep_t = str(ev.get("strAwayTeam", "")).strip()
+                lig_t = str(ev.get("strLeague", "Genel")).strip()
+                if not ev_t or not dep_t:
+                    continue
+                ana = any(
+                    k in lig_t.lower()
+                    for k in ["premier league", "la liga", "serie a", "bundesliga", "ligue 1", "super lig", "süper lig", "champions league", "europa league"]
+                )
+                maclar.append({
+                    "Kod": str(ev.get("idEvent", "")),
+                    "Mac_Zamani": dt_tr,
+                    "Tarih": dt_tr.strftime("%d.%m.%Y"),
+                    "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
+                    "Saat": dt_tr.strftime("%H:%M"),
+                    "Lig": lig_t,
+                    "Bes_Buyuk_TR": ana,
+                    "Ev": ev_t,
+                    "Dep": dep_t,
+                    "Mac_Adi": f"{ev_t} - {dep_t}",
+                    "Oran_1": None,
+                    "Oran_X": None,
+                    "Oran_2": None,
+                    "Oran_Ust25": None,
+                })
+        except Exception:
+            continue
+    return maclar
+
+
+def nesine_bulten_getir():
+    simdi = simdi_tr()
+    bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
+    bitis_tr = bugun_baslangic + timedelta(days=7)
+
+    sorgu_bas = (bugun_baslangic - timedelta(days=1)).strftime("%Y%m%d")
+    sorgu_bit = (bitis_tr + timedelta(days=1)).strftime("%Y%m%d")
+    tarih_araligi = f"{sorgu_bas}-{sorgu_bit}"
+
+    tum_maclar = []
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        isler = [
+            pool.submit(_espn_tek_lig_cek, slug, lig_adi, ana_lig, tarih_araligi, simdi, bitis_tr)
+            for slug, lig_adi, ana_lig in ESPN_LIGLER
+        ]
+        for islem in as_completed(isler):
+            try:
+                tum_maclar.extend(islem.result())
+            except Exception:
+                pass
+
+    if not tum_maclar:
+        tum_maclar = _sportsdb_yedek_cek(simdi, bitis_tr)
+
+    if not tum_maclar:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(tum_maclar)
+    df = df.drop_duplicates(subset=["Tarih", "Ev", "Dep"]).sort_values("Mac_Zamani", ascending=True).reset_index(drop=True)
+    return df
