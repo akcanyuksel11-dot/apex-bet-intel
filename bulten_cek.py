@@ -6,7 +6,7 @@ from sofascore_motoru import sofascore_gunluk_etkinlikler, _takim_eslesme_skoru
 TR_TZ = timezone(timedelta(hours=3))
 
 KOLONLAR = [
-    "Kod", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
+    "Kod", "Iddaa_ID", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
     "Lig", "Bes_Buyuk_TR", "Ev", "Dep", "Mac_Adi",
     "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25", "Nesine_Marketler",
     "sofa_event_id", "sofa_home_id", "sofa_away_id", "sofa_ut_id", "sofa_season_id",
@@ -20,6 +20,13 @@ NESINE_HEADERS = {
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
     "Origin": "https://www.nesine.com",
     "Referer": "https://www.nesine.com/iddaa",
+}
+
+IDDAA_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Origin": "https://www.iddaa.com",
+    "Referer": "https://www.iddaa.com/",
 }
 
 ANA_LIG_ANAHTARLARI = [
@@ -67,6 +74,89 @@ def _nesine_tarih_coz(ev):
     return None
 
 
+def _market_etiket_standartlastir(mtid, mn, sov, n_val):
+    """
+    Nesine ve Iddaa.com market kodlarini (MTID / MN / SOV / N) standart Iddaa isimlerine cevirir.
+    Yalnizca API'de gercekten acik olan baremler eklenir!
+    """
+    mn_l = str(mn or "").lower().strip()
+    sov_s = str(sov or "").strip().replace(",", ".")
+    n_s = str(n_val or "").strip()
+
+    if mtid == 1 or mn_l == "maç sonucu":
+        if n_s == "1":
+            return "MS 1"
+        if n_s in ("0", "X"):
+            return "MS 0"
+        if n_s == "2":
+            return "MS 2"
+
+    if mtid == 2 or "çifte şans" in mn_l:
+        if n_s in ("1-0", "1-X"):
+            return "Çifte Şans 1-0"
+        if n_s == "1-2":
+            return "Çifte Şans 1-2"
+        if n_s in ("0-2", "X-2"):
+            return "Çifte Şans 0-2"
+
+    # Alt/Ust yalnizca gercek SOV baremiyle (1.5 / 2.5 / 3.5 / 4.5) eklenir!
+    if "alt/üst" in mn_l and "1. yarı" not in mn_l and "ilk yarı" not in mn_l and "ev" not in mn_l and "dep" not in mn_l:
+        if sov_s in ("1.5", "2.5", "3.5", "4.5"):
+            if n_s == "Alt":
+                return f"{sov_s} Gol Alt"
+            if n_s == "Üst":
+                return f"{sov_s} Gol Üst"
+
+    if mtid == 6 or "karşılıklı gol" in mn_l and "1. yarı" not in mn_l:
+        if n_s == "Var":
+            return "KG Var"
+        if n_s == "Yok":
+            return "KG Yok"
+
+    if mtid == 7 or "1. yarı sonucu" in mn_l or "ilk yarı sonucu" in mn_l:
+        if n_s == "1":
+            return "İY 1"
+        if n_s in ("0", "X"):
+            return "İY 0"
+        if n_s == "2":
+            return "İY 2"
+
+    if mtid == 8 or "1. yarı / maç sonucu" in mn_l:
+        return f"İY/MS {n_s}"
+
+    if ("1. yarı" in mn_l or "ilk yarı" in mn_l) and "alt/üst" in mn_l:
+        if sov_s in ("0.5", "1.5", "2.5"):
+            if n_s == "Alt":
+                return f"İY {sov_s} Gol Alt"
+            if n_s == "Üst":
+                return f"İY {sov_s} Gol Üst"
+
+    if "handikaplı maç sonucu" in mn_l:
+        return f"Handikaplı MS {n_s} ({sov_s})" if sov_s else f"Handikaplı MS {n_s}"
+
+    if "maç sonucu ve" in mn_l and "alt/üst" in mn_l:
+        return f"MS {n_s} ({sov_s})" if sov_s else f"MS ve Alt/Üst: {n_s}"
+
+    if "maç sonucu ve karşılıklı gol" in mn_l:
+        return f"MS ve KG: {n_s}"
+
+    if ("ev sahibi" in mn_l or "1. takım" in mn_l) and "alt/üst" in mn_l and sov_s in ("0.5", "1.5", "2.5"):
+        return f"Ev Sahibi {sov_s} {'Üst' if n_s == 'Üst' else 'Alt'}"
+
+    if ("deplasman" in mn_l or "2. takım" in mn_l) and "alt/üst" in mn_l and sov_s in ("0.5", "1.5", "2.5"):
+        return f"Deplasman {sov_s} {'Üst' if n_s == 'Üst' else 'Alt'}"
+
+    if "toplam gol aralığı" in mn_l:
+        return f"Toplam Gol {n_s}"
+
+    if "tek/çift" in mn_l or "tek / çift" in mn_l:
+        return f"Toplam Gol {n_s}"
+
+    if mn:
+        return f"{mn} ({sov_s}): {n_s}" if sov_s else f"{mn}: {n_s}"
+    return None
+
+
 def _nesine_marketleri_coz(ma_listesi):
     o1 = ox = o2 = ou25 = None
     marketler = {}
@@ -93,71 +183,128 @@ def _nesine_marketleri_coz(ma_listesi):
             if oran <= 1.01:
                 continue
 
-            etiket = None
-            if mtid == 1 or mn.lower() == "maç sonucu":
-                if n_val == "1":
-                    o1 = oran
-                    etiket = "MS 1"
-                elif n_val in ("0", "X"):
-                    ox = oran
-                    etiket = "MS 0"
-                elif n_val == "2":
-                    o2 = oran
-                    etiket = "MS 2"
-            elif mtid == 2 or "çifte şans" in mn.lower():
-                if n_val in ("1-0", "1-X"):
-                    etiket = "Çifte Şans 1-0"
-                elif n_val == "1-2":
-                    etiket = "Çifte Şans 1-2"
-                elif n_val in ("0-2", "X-2"):
-                    etiket = "Çifte Şans 0-2"
-            elif mtid in (3, 101) or ("alt/üst" in mn.lower() and sov == "2.5"):
-                if n_val == "Alt":
-                    etiket = "2.5 Gol Alt"
-                elif n_val == "Üst":
-                    ou25 = oran
-                    etiket = "2.5 Gol Üst"
-            elif mtid == 4 or ("alt/üst" in mn.lower() and sov == "1.5"):
-                if n_val == "Alt":
-                    etiket = "1.5 Gol Alt"
-                elif n_val == "Üst":
-                    etiket = "1.5 Gol Üst"
-            elif mtid == 5 or ("alt/üst" in mn.lower() and sov == "3.5"):
-                if n_val == "Alt":
-                    etiket = "3.5 Gol Alt"
-                elif n_val == "Üst":
-                    etiket = "3.5 Gol Üst"
-            elif mtid == 6 or "karşılıklı gol" in mn.lower():
-                if n_val == "Var":
-                    etiket = "KG Var"
-                elif n_val == "Yok":
-                    etiket = "KG Yok"
-            elif mtid == 7 or "1. yarı sonucu" in mn.lower() or "ilk yarı sonucu" in mn.lower():
-                if n_val == "1":
-                    etiket = "İY 1"
-                elif n_val in ("0", "X"):
-                    etiket = "İY 0"
-                elif n_val == "2":
-                    etiket = "İY 2"
-            elif mtid == 8 or "1. yarı / maç sonucu" in mn.lower():
-                etiket = f"İY/MS {n_val}"
-            elif mtid == 12 or ("1. yarı" in mn.lower() and sov == "0.5"):
-                if n_val == "Alt":
-                    etiket = "İY 0.5 Gol Alt"
-                elif n_val == "Üst":
-                    etiket = "İY 0.5 Gol Üst"
-            elif mtid == 13 or ("1. yarı" in mn.lower() and sov == "1.5"):
-                if n_val == "Alt":
-                    etiket = "İY 1.5 Gol Alt"
-                elif n_val == "Üst":
-                    etiket = "İY 1.5 Gol Üst"
-            elif mn:
-                etiket = f"{mn} ({sov}): {n_val}" if sov else f"{mn}: {n_val}"
+            etiket = _market_etiket_standartlastir(mtid, mn, sov, n_val)
+            if etiket == "MS 1":
+                o1 = oran
+            elif etiket == "MS 0":
+                ox = oran
+            elif etiket == "MS 2":
+                o2 = oran
+            elif etiket == "2.5 Gol Üst":
+                ou25 = oran
 
             if etiket and oran >= 1.25:
                 marketler[etiket] = oran
 
     return o1, ox, o2, ou25, marketler
+
+
+def _iddaa_merkezi_bulten_cek():
+    """
+    Iddaa.com Merkezi Bahis Sistemi (sportsbookv2.iddaa.com) uzerinden
+    Nesine ile birebir ayni resmi oranlari ve acik marketleri ceker (teyit kaynagi).
+    """
+    uc_noktalar = [
+        "https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0",
+        "https://aping.iddaa.com/sportsbook/events?st=1&type=0&version=0",
+    ]
+    for url in uc_noktalar:
+        try:
+            r = requests.get(url, headers=IDDAA_HEADERS, timeout=12)
+            if r.status_code != 200:
+                continue
+            veri = r.json()
+            events = ((veri.get("data") or {}).get("events")) or veri.get("events") or []
+            if events:
+                return events
+        except Exception:
+            continue
+    return []
+
+
+def _iddaa_event_marketleri_coz(iddaa_ev):
+    """
+    Iddaa.com event objesindeki gercek acik marketleri (m dizisi) cozer.
+    """
+    marketler = {}
+    o1 = ox = o2 = None
+    for m in (iddaa_ev.get("m") or []):
+        mn = str(m.get("n") or m.get("mn") or "").strip()
+        sov = str(m.get("h") or m.get("sov") or "").strip()
+        for o in (m.get("o") or []):
+            n_val = str(o.get("n") or "").strip()
+            try:
+                oran = round(float(o.get("odd") or o.get("o")), 2)
+            except Exception:
+                continue
+            if oran <= 1.01:
+                continue
+            etiket = _market_etiket_standartlastir(None, mn, sov, n_val)
+            if etiket == "MS 1":
+                o1 = oran
+            elif etiket == "MS 0":
+                ox = oran
+            elif etiket == "MS 2":
+                o2 = oran
+            if etiket and oran >= 1.25:
+                marketler[etiket] = oran
+    return o1, ox, o2, marketler
+
+
+def mac_detay_marketleri_getir(mac_bilgisi):
+    """
+    Kullanici bir maci incelediginde o maca ait TUM acik marketleri
+    hem Nesine detay servisinden hem de Iddaa.com detay servisinden canli ceker.
+    """
+    mevcut = dict(mac_bilgisi.get("Nesine_Marketler") or {})
+    kod = str(mac_bilgisi.get("Kod") or "").strip()
+    iddaa_id = str(mac_bilgisi.get("Iddaa_ID") or "").strip()
+
+    # 1. Nesine mac detay endpointleri
+    if kod:
+        for url in [
+            f"https://bulten.nesine.com/api/bulten/geteventdetail?eventId={kod}",
+            f"https://cdnbulten.nesine.com/api/bulten/geteventdetail?eventId={kod}",
+        ]:
+            try:
+                r = requests.get(url, headers=NESINE_HEADERS, timeout=10)
+                if r.status_code == 200:
+                    v = r.json()
+                    ma = (
+                        (v.get("d") or {}).get("MA")
+                        or (v.get("sg") or {}).get("MA")
+                        or v.get("MA")
+                        or []
+                    )
+                    if ma:
+                        _, _, _, _, detay_m = _nesine_marketleri_coz(ma)
+                        mevcut.update(detay_m)
+                        break
+            except Exception:
+                continue
+
+    # 2. Iddaa.com mac detay endpointi
+    hedef_id = iddaa_id or kod
+    if hedef_id:
+        for url in [
+            f"https://sportsbookv2.iddaa.com/sportsbook/events/{hedef_id}",
+            f"https://aping.iddaa.com/sportsbook/events/{hedef_id}",
+        ]:
+            try:
+                r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
+                if r.status_code == 200:
+                    v = r.json()
+                    ev_obj = v.get("data") or v
+                    if isinstance(ev_obj, dict) and ev_obj.get("m"):
+                        _, _, _, id_m = _iddaa_event_marketleri_coz(ev_obj)
+                        for k, val in id_m.items():
+                            if k not in mevcut:
+                                mevcut[k] = val
+                        break
+            except Exception:
+                continue
+
+    return {k: round(float(v), 2) for k, v in mevcut.items() if float(v) >= 1.25}
 
 
 def _nesine_ham_veri_cek():
@@ -191,22 +338,22 @@ def _nesine_ham_veri_cek():
 
 def nesine_bulten_getir():
     """
-    Nesine.com canli bultenindeki tum maclari ve gercek oranlari ceker;
-    ayni anda her maci Sofascore etkinlik ID ve takim/sezon ID'leriyle eslestirir.
+    Nesine.com ve Iddaa.com Merkezi Bahis Sistemi bultenlerini birlestirir;
+    yalnizca gercekten acilmis marketleri ve birebir resmi oranlarini alir.
     """
     simdi = simdi_tr()
     bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
     bitis_tr = bugun_baslangic + timedelta(days=7)
 
-    # 7 gunluk Sofascore etkinlik haritasini onceden hazirla
     sofa_havuz = []
     for i in range(7):
         g_str = (bugun_baslangic + timedelta(days=i)).strftime("%Y-%m-%d")
         sofa_havuz.extend(sofascore_gunluk_etkinlikler(g_str))
 
     ea_listesi = _nesine_ham_veri_cek()
-    maclar = []
+    iddaa_listesi = _iddaa_merkezi_bulten_cek()
 
+    maclar = []
     for ev in ea_listesi:
         if not isinstance(ev, dict):
             continue
@@ -227,7 +374,20 @@ def nesine_bulten_getir():
         kod = str(ev.get("C") or ev.get("CODE") or ev.get("EID") or "")
         o1, ox, o2, ou25, marketler = _nesine_marketleri_coz(ev.get("MA") or [])
 
-        # Sofascore eslestirmesi
+        # Iddaa.com bulteninden ek acik marketleri birlestir
+        iddaa_id = ""
+        for iev in iddaa_listesi:
+            if _takim_eslesme_skoru(ev_takim, iev.get("hn", "")) >= 0.5 and _takim_eslesme_skoru(dep_takim, iev.get("an", "")) >= 0.5:
+                iddaa_id = str(iev.get("i") or "")
+                io1, iox, io2, imark = _iddaa_event_marketleri_coz(iev)
+                o1 = o1 or io1
+                ox = ox or iox
+                o2 = o2 or io2
+                for k, val in imark.items():
+                    if k not in marketler:
+                        marketler[k] = val
+                break
+
         s_ev_id = s_h_id = s_a_id = s_ut_id = s_sea_id = None
         for sev in sofa_havuz:
             sh = (sev.get("homeTeam") or {}).get("name", "")
@@ -242,6 +402,7 @@ def nesine_bulten_getir():
 
         maclar.append({
             "Kod": kod,
+            "Iddaa_ID": iddaa_id,
             "Mac_Zamani": dt_tr,
             "Tarih": dt_tr.strftime("%d.%m.%Y"),
             "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
@@ -262,44 +423,6 @@ def nesine_bulten_getir():
             "sofa_ut_id": s_ut_id,
             "sofa_season_id": s_sea_id,
         })
-
-    # Eger Nesine gecici olarak bos donerse Sofascore fiksturu ile otomatik doldur
-    if not maclar and sofa_havuz:
-        for sev in sofa_havuz:
-            ts = sev.get("startTimestamp")
-            if not ts:
-                continue
-            dt_tr = datetime.fromtimestamp(float(ts), tz=timezone.utc).astimezone(TR_TZ).replace(tzinfo=None)
-            if dt_tr < simdi or dt_tr >= bitis_tr:
-                continue
-            ht = sev.get("homeTeam") or {}
-            at = sev.get("awayTeam") or {}
-            ut = (sev.get("tournament") or {}).get("uniqueTournament") or {}
-            lig_n = ut.get("name") or (sev.get("tournament") or {}).get("name") or "Genel"
-            if not ht.get("name") or not at.get("name"):
-                continue
-            maclar.append({
-                "Kod": str(sev.get("id", "")),
-                "Mac_Zamani": dt_tr,
-                "Tarih": dt_tr.strftime("%d.%m.%Y"),
-                "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
-                "Saat": dt_tr.strftime("%H:%M"),
-                "Lig": lig_n,
-                "Bes_Buyuk_TR": _ana_lig_mi(lig_n),
-                "Ev": ht["name"],
-                "Dep": at["name"],
-                "Mac_Adi": f"{ht['name']} - {at['name']}",
-                "Oran_1": None,
-                "Oran_X": None,
-                "Oran_2": None,
-                "Oran_Ust25": None,
-                "Nesine_Marketler": {},
-                "sofa_event_id": sev.get("id"),
-                "sofa_home_id": ht.get("id"),
-                "sofa_away_id": at.get("id"),
-                "sofa_ut_id": ut.get("id"),
-                "sofa_season_id": (sev.get("season") or {}).get("id"),
-            })
 
     if not maclar:
         return pd.DataFrame(columns=KOLONLAR)
