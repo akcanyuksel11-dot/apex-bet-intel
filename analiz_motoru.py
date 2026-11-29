@@ -7,7 +7,7 @@ from google.genai import types
 MAKS_ORNEKLEM = 250
 
 IDDAA_TAM_KATALOG = """
-### İDDAA.COM RESMİ MARKET KATALOĞU (SADECE BU GERÇEK MARKET İSİMLERİYLE TAHMİN ÜRET):
+### NESİNE / İDDAA.COM RESMİ MARKET KATALOĞU (SADECE BU GERÇEK MARKET İSİMLERİYLE TAHMİN ÜRET):
 1. **TARAF & HANDİKAP:**
    - Maç Sonucu: MS 1 | MS 0 | MS 2
    - Çifte Şans: Çifte Şans 1-0 | Çifte Şans 1-2 | Çifte Şans 0-2
@@ -151,6 +151,9 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
     ozet = {
         "Orneklem_Sayisi": n,
         "Takim_Ozet": takim_ozet,
+        "Nesine_Oran_1": oran_1,
+        "Nesine_Oran_X": oran_x,
+        "Nesine_Oran_2": oran_2,
         "En_Sik_2_Skor": en_sik_2_skor,
         "MS": {
             "Gercek_1_%": round(gercek_p1, 1),
@@ -201,10 +204,9 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
 
 def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
     """
-    Iddaa.com'un zengin market cesitliligini (MS + Alt/Ust kombolari, Yari Kazanir,
-    Takim 1.5 Ust, 1. Yari Cifte Sans, Herhangi Bir Yari Berabere Biter vb.) tarar.
-    1.25 oran altina denk gelen (%80+ asiri basit) tercihleri eler; tekrara dusmeden
-    her mac icin en rasyonel ve yuksek degerli tercihi secer.
+    Nesine.com gercek market oranlarini ve 241.357+ maclik havuzu tarar.
+    Nesine orani 1.25 altinda olan (< 1.25) HICBIR tercihi kabul etmez;
+    her mac icin 1.25+ oranli ve tutma ihtimali en yuksek akilli tercihi secer.
     """
     if df_hedef_bulten.empty:
         return pd.DataFrame()
@@ -230,6 +232,8 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
         r1, rx, r2, _ = takim_gecmisi_ve_oran_tahmini(
             df_gecmis, row["Ev"], row["Dep"], row.get("Oran_1"), row.get("Oran_X"), row.get("Oran_2")
         )
+        nesine_m = row.get("Nesine_Marketler") if isinstance(row.get("Nesine_Marketler"), dict) else {}
+
         dist = np.sqrt(
             (np.log(o1_arr) - np.log(r1)) ** 2
             + (np.log(ox_arr) - np.log(rx)) ** 2
@@ -250,8 +254,8 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
         iy2_d = ms_d - iy_d
 
         p_1 = float((ms_sub == "H").mean() * 100)
-        p_x = float((ms_sub == "D").mean() * 100)
         p_2 = float((ms_sub == "A").mean() * 100)
+        p_x = float((ms_sub == "D").mean() * 100)
 
         p_u25 = float((gol_sub >= 3).mean() * 100)
         p_a25 = float((gol_sub <= 2).mean() * 100)
@@ -260,7 +264,6 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
         p_kg_var = float(kg_sub.mean() * 100)
         p_kg_yok = float((~kg_sub).mean() * 100)
 
-        # Zengin Iddaa.com Marketleri
         p_ms1_u15 = float(((ms_sub == "H") & (gol_sub >= 2)).mean() * 100)
         p_ms2_u15 = float(((ms_sub == "A") & (gol_sub >= 2)).mean() * 100)
         p_ev_15u = float((ms_e >= 2).mean() * 100)
@@ -272,44 +275,55 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
         p_herhangi_yari_x = float(((iy_e == iy_d) | (iy2_e == iy2_d)).mean() * 100)
         p_2y_fazla = float(((iy2_e + iy2_d) > iy_sub_gol).mean() * 100)
 
-        piyasa_p1 = (1.0 / r1) * 100.0
-        piyasa_p2 = (1.0 / r2) * 100.0
-        piyasa_1x = ((1.0 / r1) + (1.0 / rx)) * 94.0
-        piyasa_x2 = ((1.0 / rx) + (1.0 / r2)) * 94.0
-
-        # (Tercih Adi, Model %, Tahmini Piyasa Ima %, Kategori, Cesitlilik Bonusu)
+        # (Tercih Adi, Model %, Tahmini Fair Oran, Kategori, Cesitlilik Bonusu)
         adaylar = [
-            ("MS 1 ve 1.5 Üst", p_ms1_u15, min(78.0, piyasa_p1 * 0.90), "Kombo & Özel", 4.5),
-            ("MS 2 ve 1.5 Üst", p_ms2_u15, min(78.0, piyasa_p2 * 0.90), "Kombo & Özel", 4.5),
-            ("Ev Sahibi 1.5 Gol Üst", p_ev_15u, p_ev_15u * 0.93, "Takım Gol", 4.0),
-            ("Deplasman 1.5 Gol Üst", p_dep_15u, p_dep_15u * 0.93, "Takım Gol", 4.0),
-            ("Ev Sahibi Yarı Kazanır (Evet)", p_ev_yari_kaz, p_ev_yari_kaz * 0.93, "Yarı Özel", 4.0),
-            ("Deplasman Yarı Kazanır (Evet)", p_dep_yari_kaz, p_dep_yari_kaz * 0.93, "Yarı Özel", 4.0),
-            ("Herhangi Bir Yarı Berabere Biter", p_herhangi_yari_x, p_herhangi_yari_x * 0.92, "Kombo & Özel", 4.0),
-            ("1. Yarı Çifte Şans 1-0", p_iy_10, p_iy_10 * 0.94, "İlk Yarı", 3.5),
-            ("1. Yarı Çifte Şans 0-2", p_iy_02, p_iy_02 * 0.94, "İlk Yarı", 3.5),
-            ("2. Yarı Daha Fazla Gol Olur", p_2y_fazla, p_2y_fazla * 0.92, "Yarı Özel", 3.5),
-            ("MS 1 (Ev Kazanır)", p_1, piyasa_p1, "Taraf", 0.0),
-            ("MS 2 (Deplasman Kazanır)", p_2, piyasa_p2, "Taraf", 0.0),
-            ("Çifte Şans 1-0", p_1 + p_x, piyasa_1x, "Çifte Şans", 1.0),
-            ("Çifte Şans 0-2", p_x + p_2, piyasa_x2, "Çifte Şans", 1.0),
-            ("2.5 Gol Üst", p_u25, p_u25 * 0.95, "Gol Alt/Üst", 1.5),
-            ("2.5 Gol Alt", p_a25, p_a25 * 0.95, "Gol Alt/Üst", 1.5),
-            ("3.5 Gol Alt", p_a35, p_a35 * 0.94, "Gol Alt/Üst", 1.5),
-            ("KG Var", p_kg_var, p_kg_var * 0.95, "KG Var/Yok", 1.5),
-            ("KG Yok", p_kg_yok, p_kg_yok * 0.95, "KG Var/Yok", 1.5),
-            ("İY 0.5 Gol Üst", p_iy_u05, p_iy_u05 * 0.96, "İlk Yarı", 1.0),
+            ("MS 1 ve 1.5 Üst", p_ms1_u15, round(max(1.26, r1 * 1.18), 2), "Kombo & Özel", 4.5),
+            ("MS 2 ve 1.5 Üst", p_ms2_u15, round(max(1.26, r2 * 1.18), 2), "Kombo & Özel", 4.5),
+            ("Ev Sahibi 1.5 Gol Üst", p_ev_15u, round(100.0 / max(p_ev_15u * 0.94, 1.0), 2), "Takım Gol", 4.0),
+            ("Deplasman 1.5 Gol Üst", p_dep_15u, round(100.0 / max(p_dep_15u * 0.94, 1.0), 2), "Takım Gol", 4.0),
+            ("Ev Sahibi Yarı Kazanır (Evet)", p_ev_yari_kaz, round(100.0 / max(p_ev_yari_kaz * 0.94, 1.0), 2), "Yarı Özel", 4.0),
+            ("Deplasman Yarı Kazanır (Evet)", p_dep_yari_kaz, round(100.0 / max(p_dep_yari_kaz * 0.94, 1.0), 2), "Yarı Özel", 4.0),
+            ("Herhangi Bir Yarı Berabere Biter", p_herhangi_yari_x, round(100.0 / max(p_herhangi_yari_x * 0.93, 1.0), 2), "Kombo & Özel", 4.0),
+            ("1. Yarı Çifte Şans 1-0", p_iy_10, round(100.0 / max(p_iy_10 * 0.95, 1.0), 2), "İlk Yarı", 3.5),
+            ("1. Yarı Çifte Şans 0-2", p_iy_02, round(100.0 / max(p_iy_02 * 0.95, 1.0), 2), "İlk Yarı", 3.5),
+            ("2. Yarı Daha Fazla Gol Olur", p_2y_fazla, round(100.0 / max(p_2y_fazla * 0.93, 1.0), 2), "Yarı Özel", 3.5),
+            ("MS 1", p_1, round(r1, 2), "Taraf", 0.5),
+            ("MS 2", p_2, round(r2, 2), "Taraf", 0.5),
+            ("Çifte Şans 1-0", p_1 + p_x, round(1.0 / ((1.0 / r1) + (1.0 / rx)) * 0.94, 2), "Çifte Şans", 1.0),
+            ("Çifte Şans 0-2", p_x + p_2, round(1.0 / ((1.0 / rx) + (1.0 / r2)) * 0.94, 2), "Çifte Şans", 1.0),
+            ("2.5 Gol Üst", p_u25, round(100.0 / max(p_u25 * 0.95, 1.0), 2), "Gol Alt/Üst", 1.5),
+            ("2.5 Gol Alt", p_a25, round(100.0 / max(p_a25 * 0.95, 1.0), 2), "Gol Alt/Üst", 1.5),
+            ("3.5 Gol Alt", p_a35, round(100.0 / max(p_a35 * 0.94, 1.0), 2), "Gol Alt/Üst", 1.5),
+            ("KG Var", p_kg_var, round(100.0 / max(p_kg_var * 0.95, 1.0), 2), "KG Var/Yok", 1.5),
+            ("KG Yok", p_kg_yok, round(100.0 / max(p_kg_yok * 0.95, 1.0), 2), "KG Var/Yok", 1.5),
+            ("İY 0.5 Gol Üst", p_iy_u05, round(100.0 / max(p_iy_u05 * 0.96, 1.0), 2), "İlk Yarı", 1.0),
         ]
 
         uygun = []
-        for ad, hist_p, piyasa_ima, kat, bonus in adaylar:
-            # 1.25 oran altini (piyasa_ima > 79.5%) kesinlikle ele
-            if piyasa_ima > 79.5 or piyasa_ima < 52.0:
+        for ad, hist_p, yedek_oran, kat, bonus in adaylar:
+            # Nesine gercek market sozlugunde varsa dogrudan onun oranini kullan
+            if ad in nesine_m:
+                oran_val = float(nesine_m[ad])
+                gercek_nesine = True
+            else:
+                # Eger Nesine'de ana market aciksa ve orani 1.25 altindaysa bu tercihi ele
+                if ad == "MS 1" and row.get("Oran_1") is not None and float(row["Oran_1"]) < 1.25:
+                    continue
+                if ad == "MS 2" and row.get("Oran_2") is not None and float(row["Oran_2"]) < 1.25:
+                    continue
+                oran_val = float(yedek_oran)
+                gercek_nesine = False
+
+            # KESIN KURAL: 1.25 oran altini kesinlikle ele!
+            if oran_val < 1.25 or oran_val > 3.20:
                 continue
+
             model_p = round(hist_p, 1)
+            piyasa_ima = (1.0 / oran_val) * 100.0
             if min_yuzde <= model_p <= 94.0:
                 tekrar_cezasi = tercih_sayac.get(ad, 0) * 3.0
-                skor = model_p + bonus - tekrar_cezasi
+                nesine_bonusu = 2.5 if gercek_nesine else 0.0
+                skor = model_p + bonus + nesine_bonusu - tekrar_cezasi
                 uygun.append({
                     "Row_Index": idx_row,
                     "Saat": row["Saat"],
@@ -318,6 +332,7 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=76.0):
                     "Mac_Adi": row["Mac_Adi"],
                     "Kategori": kat,
                     "Banko_Tercih": ad,
+                    "Oran": round(oran_val, 2),
                     "Ihtimal_%": model_p,
                     "Value_Fark": round(model_p - piyasa_ima, 1),
                     "_skor": skor,
@@ -442,33 +457,41 @@ def gemini_mac_analizi(api_key, mac_bilgisi, istatistikler, gorsel_baytlari=None
     saat = mac_bilgisi.get("Saat", "")
     lig = mac_bilgisi.get("Lig", "")
 
+    nesine_m = mac_bilgisi.get("Nesine_Marketler") if isinstance(mac_bilgisi.get("Nesine_Marketler"), dict) else {}
+    nesine_125_ust = {k: v for k, v in nesine_m.items() if float(v) >= 1.25}
+    nesine_metin = (
+        " | ".join([f"{k}: {v:.2f}" for k, v in list(nesine_125_ust.items())[:25]])
+        if nesine_125_ust
+        else f"MS1: {istatistikler.get('Nesine_Oran_1')} | MS0: {istatistikler.get('Nesine_Oran_X')} | MS2: {istatistikler.get('Nesine_Oran_2')}"
+    )
+
     gorsel_notu = (
-        "KULLANICI BU MAÇA AİT İDDAA.COM MARKET EKRAN GÖRÜNTÜLERİNİ EKLEDİ! Görsellerdeki açık marketleri tek tek incele ve en rasyonel seçenekleri doğrudan oradan seç."
+        "KULLANICI BU MAÇA AİT NESİNE / İDDAA MARKET EKRAN GÖRÜNTÜLERİNİ EKLEDİ! Görsellerdeki açık marketleri ve oranları (1.25 ve üzeri) doğrudan kullan."
         if gorsel_baytlari
-        else "Aşağıdaki İddaa.com Resmi Market Kataloğu'ndaki zengin seçeneklerin tamamını değerlendir."
+        else "Aşağıdaki Nesine gerçek oranlarını (1.25 ve üzeri) ve İddaa.com Resmi Market Kataloğu'ndaki zengin seçenekleri kullan."
     )
 
     prompt = f"""
 Sen yıllardır futbolun içinde olan, maçları robot gibi değil gerçek bir futbol aklı ve rasyonel bir analist gözüyle okuyan usta bir yorumcusun.
-Elinde 235.813+ maçlık güncel tarihsel veri havuzu, İddaa.com'un tüm özel/kombo market kataloğu ve Google Arama gücü var.
+Elinde 241.357+ maçlık güncel tarihsel veri havuzu, Nesine.com'un canlı oranları ve Google Arama gücü var.
 
 {IDDAA_TAM_KATALOG}
 
 ### KESİN KURALLAR:
-1. **ASLA ORAN YAZMA:** Çıktıda hiçbir bahis oranı (örneğin 1.35, 1.80, Oran: vb.) YAZMA! Sadece net İddaa.com tercihini ve tahmini tutma ihtimalini (%) belirt.
-2. **1.25 ORAN ALTI DEĞER YASAĞI:** Gerçek piyasa değeri 1.25 oranın altında kalan (yani %80'den fazla bariz kesinlik taşıyan, örneğin çok güçlü favoriye düz MS 1 veya 1.5 Üst gibi) aşırı basit ve değersiz tahminleri KESİNLİKLE önerme!
-3. **TEKRARA DÜŞME & ZENGİN İDDAA MARKETLERİ KULLAN:**
-   - Kolaycılığa kaçıp her maça düz "MS 1", "1.5 Üst", "KG Var" yazma!
+1. **ORANLARI YANINA YAZ (KAYNAK: NESİNE):** Her bir tahminin yanına gerçek Nesine oranını mutlaka yaz (`— Oran: **X.XX** (İhtimal: %XX)`).
+2. **1.25 ORAN ALTI KESİN YASAK:** Nesine oranı **`1.25` altında olan (`1.01 - 1.24`) HİÇBİR tahmini kesinlikle önerme!** Önerdiğin tüm tercihlerin oranı en az `1.25` olmalıdır.
+3. **BANKO BÖLÜMÜNDE SADECE 2 TAHMİN & İHTİMAL (%) SIRALAMASI:**
+   - Banko bölümünde yalnızca **1. Banko** ve **2. Banko** olmak üzere **2 tahmin** ver.
+   - **Sıralama Kuralı:** İkisi arasındaki sıralama **tutma ihtimaline (`%`) göre** olmalıdır! **Tutma ihtimali (`%`) daha yüksek olan her zaman 1. Banko**, daha düşük tutma ihtimaline (`%`) sahip olan ise **her zaman 2. Banko** olmalıdır (`1. Banko % > 2. Banko %`).
+4. **TEKRARA DÜŞME & ZENGİN MARKETLER KULLAN:**
    - {gorsel_notu}
-   - Maçın senaryosuna göre İddaa.com kataloğundaki akıllı marketleri kullan: örneğin *MS 1 ve 1.5 Üst*, *MS 2 ve KG Var*, *Ev Sahibi 1.5 Gol Üst*, *Deplasman Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *Herhangi Bir Yarı Berabere Biter*, *İlk Golü Ev/Dep Atar*, *1. Yarı Çifte Şans 1-0 / 0-2*, *Handikaplı Maç Sonucu*, *[Takım] 1+ Gol, 5+ Korner*, *3+ Gol, 9+ Korner*, *00:00-30:00 Gol Olur* veya *Oyuncu Gol Atar ([Golcü Adı])*.
-4. **3 Kademeli Banko Sıralaması (Çeşitli & Katmanlı):**
-   - **1. Banko:** En yüksek ihtimalli sağlam tercih (en az 1.25 oran değerinde; örn. *Ev Sahibi Yarı Kazanır (Evet)*, *1. Yarı Çifte Şans*, *Ev/Dep 1.5 Üst* veya *MS 1/2 ve 1.5 Üst*).
-   - **2. Banko:** Farklı bir market kategorisinden dengeli ve akıllı tercih (örn. *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *MS 1/2 ve KG Var* veya *İlk Golü X Atar*).
-   - **3. Banko:** En yüksek kazanç değerine sahip özel/kombo tercih (örn. *Handikaplı MS*, *[Takım] 1+ Gol, 5+ Korner*, *3+ Gol, 9+ Korner* veya *Oyuncu Gol Atar*).
-5. **Bütünsel Sentez:** Güncel form, psikolojik durum, sakat/cezalı eksikler ve tarihsel havuzu harmanla. Nihai tercihleri ***kalın ve italik*** (`***Tercih***`) yaz. Köşeli parantez (`[...]`) bırakma.
+   - Kolaycılığa kaçıp her maça düz "MS 1" veya "1.5 Üst" yazma; maç senaryosuna göre *MS 1 ve 1.5 Üst*, *MS 2 ve KG Var*, *Ev/Dep 1.5 Gol Üst*, *Ev/Dep Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *Handikaplı MS*, *[Takım] 1+ Gol, 5+ Korner* veya *Oyuncu Gol Atar* gibi zengin marketleri kullan.
+5. Nihai tercihleri ***kalın ve italik*** (`***Tercih***`) yaz.
 
-### MAÇ BİLGİLERİ
+### MAÇ BİLGİLERİ & NESİNE GERÇEK ORANLARI (1.25+)
 - Karşılaşma: {ev} vs {dep} | Lig: {lig} | Tarih/Saat (TSİ): {tarih} {saat}
+- Nesine 1/X/2: MS1 {istatistikler.get('Nesine_Oran_1')} | MS0 {istatistikler.get('Nesine_Oran_X')} | MS2 {istatistikler.get('Nesine_Oran_2')}
+- Nesine Açık Marketler (1.25+ Oranlılar): {nesine_metin}
 - Takım & H2H Havuz Özeti: {istatistikler.get('Takim_Ozet', '')}
 - Kullanıcı Notu: {kullanici_notu if kullanici_notu else "Yok"}
 
@@ -481,50 +504,50 @@ Elinde 235.813+ maçlık güncel tarihsel veri havuzu, İddaa.com'un tüm özel/
 - Arşivdeki En Sık 2 Skor: {istatistikler['En_Sik_2_Skor']}
 
 ### GOOGLE ARAMA İLE CANLI ARAŞTIRMA
-Web'de "{ev} {dep} {tarih}" maçını ara; güncel form, muhtemel 11'ler, golcü oyuncular, sakat/cezalı eksikler ve atmosferi doğrula.
+Web'de "{ev} {dep} {tarih}" maçını ara; güncel form, muhtemel 11'ler, golcü oyuncular ve sakat/cezalı eksikleri doğrula.
 
-### ÇIKTI FORMATI (TAM OLARAK BU 10 BAŞLIĞI KULLAN — HİÇBİR YERDE ORAN YAZMA)
+### ÇIKTI FORMATI (TAM OLARAK BU 10 BAŞLIĞI KULLAN — HER TERCİHİN YANINA ORANINI YAZ, 1.25 ALTI ASLA VERME)
 
 ### 📖 MAÇ HİKAYESİ & BÜTÜNSEL SENTEZ
 Güncel form, psikolojik faktörler, takım kalitesi, eksikler ve tarihsel havuzu harmanlayarak maçın gerçek hikayesini akıcı bir dille anlat.
 
 ### 🛡️ BANKO TERCİHLER
-- 1. Banko (İddaa Market Türü): ***Net İddaa Tercihi*** (İhtimal: %XX)
-- 2. Banko (İddaa Market Türü): ***Net İddaa Tercihi*** (İhtimal: %XX)
-- 3. Banko (İddaa Market Türü): ***Net İddaa Tercihi*** (İhtimal: %XX)
-Bu üç farklı İddaa marketinin maç senaryosuna neden tam oturduğunu 2 net cümleyle özetle.
+- 1. Banko (En Yüksek İhtimalli Tercih): ***Net İddaa Tercihi*** — Oran: **X.XX** (İhtimal: %XX)
+- 2. Banko (İkinci En Yüksek İhtimalli Tercih): ***Net İddaa Tercihi*** — Oran: **X.XX** (İhtimal: %XX)
+*(Not: 1. Banko'nun ihtimal yüzdesi her zaman 2. Banko'dan büyük olmalı ve ikisinin de oranı en az 1.25 olmalıdır.)*
+Bu iki seçimin maç senaryosuna neden tam oturduğunu 2 net cümleyle özetle.
 
 ### 💣 BEKLENEN SÜRPRİZ
-Sürpriz Senaryo (İddaa Market Türü): ***Net Sürpriz İddaa Tercihi*** (İhtimal: %XX)
+Sürpriz Senaryo: ***Net Sürpriz İddaa Tercihi*** — Oran: **X.XX** (İhtimal: %XX)
 Maçta işler ters giderse bunun sahada nasıl gerçekleşeceğini anlat.
 
 ### 🎯 BEKLENEN EN YÜKSEK İHTİMALLİ 2 SKOR
-- 1. En Olası Skor: ***X - Y*** (İhtimal: %XX)
-- 2. En Olası Skor: ***A - B*** (İhtimal: %XX)
+- 1. En Olası Skor: ***X - Y*** — Oran: **X.XX** (İhtimal: %XX)
+- 2. En Olası Skor: ***A - B*** — Oran: **X.XX** (İhtimal: %XX)
 Bu 2 skorun yukarıdaki tercihlerle neden uyumlu olduğunu 1 cümleyle açıkla.
 
 ### 🏆 MS & HANDİKAP / FARK YORUMU
-Nihai Tercih: ***Net Taraf, Handikap veya Fark Tercihi*** (İhtimal: %XX)
+Nihai Tercih: ***Net Taraf, Handikap veya Fark Tercihi (Oran >= 1.25)*** — Oran: **X.XX** (İhtimal: %XX)
 Taraf dengesi, handikap veya galibiyet farkı senaryosu üzerine doğal yorum.
 
 ### ⚽ GOL, TAKIM GOL & KOMBO YORUMU
-Nihai Tercih: ***Net Gol Aralığı, Takım Gol veya MS+Gol Kombosu*** (İhtimal: %XX)
+Nihai Tercih: ***Net Gol Aralığı, Takım Gol veya MS+Gol Kombosu (Oran >= 1.25)*** — Oran: **X.XX** (İhtimal: %XX)
 İki takımın hücum/savunma temposu üzerine doğal yorum.
 
 ### ⏱️ YARI SONUCU & YARI BAZLI GOLLER YORUMU
-Nihai Tercih: ***Net Yarı Kazanır, Yarı Çifte Şans veya Hangi Yarıda Fazla Gol Tercihi*** (İhtimal: %XX)
+Nihai Tercih: ***Net Yarı Kazanır, Yarı Çifte Şans veya Hangi Yarıda Fazla Gol Tercihi (Oran >= 1.25)*** — Oran: **X.XX** (İhtimal: %XX)
 İlk yarı ve ikinci yarı temposu üzerine yorum.
 
 ### 🤝 KG VAR / YOK & İLK GOL YORUMU
-Nihai Tercih: ***Net KG Kombosu veya İlk Golü Hangi Takım Atar Tercihi*** (İhtimal: %XX)
+Nihai Tercih: ***Net KG Kombosu veya İlk Golü Hangi Takım Atar Tercihi (Oran >= 1.25)*** — Oran: **X.XX** (İhtimal: %XX)
 Karşılıklı gol ve ilk gol senaryosu üzerine gerçekçi yorum.
 
 ### 🚩 KORNER & KARŞILAŞMA KOMBO YORUMU
-Nihai Tercih: ***Net Korner Özel veya Gol+Korner Kombo Tercihi*** (İhtimal: %XX)
+Nihai Tercih: ***Net Korner Özel veya Gol+Korner Kombo Tercihi (Oran >= 1.25)*** — Oran: **X.XX** (İhtimal: %XX)
 Kanat oyunu ve baskı temposu üzerinden kısa, rasyonel yorum.
 
 ### 🟨 KARŞILAŞMA ÖZEL / OYUNCU GOL YORUMU
-Nihai Tercih: ***Net Karşılaşma Özel veya Oyuncu Gol Atar Tercihi*** (İhtimal: %XX)
+Nihai Tercih: ***Net Karşılaşma Özel veya Oyuncu Gol Atar Tercihi (Oran >= 1.25)*** — Oran: **X.XX** (İhtimal: %XX)
 Maçın özel istatistikleri, gol dakikaları veya formda golcüsü üzerine kısa yorum.
 """
     return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.74, gorsel_baytlari=gorsel_baytlari)
@@ -538,18 +561,23 @@ def sansli_mac_oner(api_key, df_gecmis, df_ana_ligler):
     secilen_row = aday_havuz.iloc[random.randint(0, len(aday_havuz) - 1)].to_dict()
     ozet, _ = benzer_maclari_analiz_et(df_gecmis, secilen_row.get("Oran_1"), secilen_row.get("Oran_X"), secilen_row.get("Oran_2"), ekstra_oranlar=secilen_row)
 
+    nesine_m = secilen_row.get("Nesine_Marketler") if isinstance(secilen_row.get("Nesine_Marketler"), dict) else {}
+    nesine_125 = {k: v for k, v in nesine_m.items() if float(v) >= 1.25}
+    nesine_txt = " | ".join([f"{k}: {v:.2f}" for k, v in list(nesine_125.items())[:15]])
+
     prompt = f"""
 Kullanıcı "Bugün Şanslı Hissediyorum" butonuna bastı!
 Maç: {secilen_row['Mac_Adi']} ({secilen_row['Lig']} — {secilen_row['Tarih']} {secilen_row['Saat']} TSİ)
-Tarihsel Veri: MS 1 %{ozet['MS']['Gercek_1_%']} | MS X %{ozet['MS']['Gercek_X_%']} | MS 2 %{ozet['MS']['Gercek_2_%']} | 2.5 Üst %{ozet['Gol']['MS_25_Ust_%']} | KG Var %{ozet['KG']['KG_Var_%']} | Ev 1.5Ü %{ozet['Gol']['Ev_15_Ust_%']} | Dep 1.5Ü %{ozet['Gol']['Dep_15_Ust_%']}
+Nesine Açık Marketler (1.25+): {nesine_txt}
+Tarihsel Veri: MS 1 %{ozet['MS']['Gercek_1_%']} | MS X %{ozet['MS']['Gercek_X_%']} | MS 2 %{ozet['MS']['Gercek_2_%']} | 2.5 Üst %{ozet['Gol']['MS_25_Ust_%']} | KG Var %{ozet['KG']['KG_Var_%']}
 
 {IDDAA_TAM_KATALOG}
 
 KURALLAR:
-1. Çıktıda HİÇBİR ORAN YAZMA (sadece İddaa.com tercihi ve % ihtimal yaz).
-2. Gerçek piyasa değeri 1.25 oran altında kalan (%80+ aşırı basit) tercihleri seçme. Düz "MS 1" veya "1.5 Üst" yerine İddaa.com kataloğundaki akıllı bir market seç (örn. *MS 1 ve 1.5 Üst*, *Ev/Dep 1.5 Gol Üst*, *Ev/Dep Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *2. Yarı Daha Fazla Gol Olur*, *[Takım] 1+ Gol, 5+ Korner* vb.) ve ***kalın ve italik*** yaz.
+1. Nesine oranı **1.25 altında olan hiçbir tahmini seçme!** Seçtiğin tercihin yanına gerçek Nesine oranını mutlaka yaz.
+2. Tercihi ***kalın ve italik*** yaz.
 3. Çıktıyı tam olarak şu formatta yaz:
-- Şanslı İddaa Tercihi: ***Seçilen Net İddaa Tercihi***
+- Şanslı İddaa Tercihi: ***Seçilen Net İddaa Tercihi*** — Oran: **X.XX**
 - Tutma İhtimali: %XX
 - Neden Bu Seçim? Güncel form, psikolojik durum ve tarihsel istatistik sentezini samimi, akıcı 3 cümlede anlat.
 """
@@ -583,11 +611,16 @@ def bolgesel_kuponlar_uret(api_key, df_gecmis, df_hedef_bulten, bolge_adi="5 Bü
         idx = np.argpartition(dist, MAKS_ORNEKLEM)[:MAKS_ORNEKLEM]
         ms_sub, iy_sub, kg_sub, gol_sub = ms_arr[idx], iy_arr[idx], kg_arr[idx], gol_arr[idx]
 
+        nesine_m = row.get("Nesine_Marketler") if isinstance(row.get("Nesine_Marketler"), dict) else {}
+        m_125 = {k: v for k, v in nesine_m.items() if float(v) >= 1.25}
+        m_str = ", ".join([f"{k}:{v:.2f}" for k, v in list(m_125.items())[:8]])
+
         ozet_adaylar.append({
             "Tarih": row["Tarih"],
             "Saat": row["Saat"],
             "Lig": row["Lig"],
             "Mac": row["Mac_Adi"],
+            "Nesine_125+": m_str if m_str else f"1:{r1:.2f} X:{rx:.2f} 2:{r2:.2f}",
             "1/X/2_%": f"%{(ms_sub=='H').mean()*100:.0f}/%{(ms_sub=='D').mean()*100:.0f}/%{(ms_sub=='A').mean()*100:.0f}",
             "U25_%": round((gol_sub >= 3).mean() * 100, 1),
             "KGV_%": round(kg_sub.mean() * 100, 1),
@@ -604,19 +637,19 @@ BÖLGE HAVUZU: {bolge_adi}
 {IDDAA_TAM_KATALOG}
 
 KESİN KURALLAR:
-1. Çıktıda HİÇBİR ORAN YAZMA (oran rakamı veya Toplam Oran satırı yazma; sadece maç, saat, İddaa.com tercihi ve tutma ihtimali % yaz).
-2. Gerçek piyasa değeri 1.25 oran altında kalan (%80+ aşırı basit) tercihleri KESİNLİKLE seçme.
-3. **TEKRARA DÜŞME:** Kuponlardaki maçların tamamına düz MS 1 / 2.5 Üst yazma! İddaa.com kataloğundaki zengin marketleri karıştır: örneğin *MS 1 ve 1.5 Üst*, *Ev/Dep 1.5 Gol Üst*, *Ev/Dep Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *MS 1/2 ve KG Var*, *2. Yarı Daha Fazla Gol Olur*, *[Takım] 1+ Gol, 5+ Korner*, *3+ Gol, 9+ Korner*, *Handikaplı MS* gibi çeşitli marketler kullan.
+1. **ORANLARI YAZ (KAYNAK: NESİNE):** Her maç tercihinin yanına mutlaka gerçek Nesine oranını yaz (`— Oran: **X.XX**`) ve her kuponun sonunda **Toplam Oran**ı hesaplayıp yaz.
+2. **1.25 ORAN ALTI KESİN YASAK:** Nesine oranı **`1.25` altında olan hiçbir tahmini kuponlara kesinlikle koyma!**
+3. **TEKRARA DÜŞME:** Kuponlardaki maçların tamamına düz MS 1 / 2.5 Üst yazma! *MS 1 ve 1.5 Üst*, *Ev/Dep 1.5 Gol Üst*, *Ev/Dep Yarı Kazanır (Evet)*, *Toplam Gol 2-3*, *MS 1/2 ve KG Var*, *2. Yarı Daha Fazla Gol Olur*, *[Takım] 1+ Gol, 5+ Korner*, *Handikaplı MS* gibi çeşitli marketler kullan.
 4. Nihai maç tercihlerini ***kalın ve italik*** yaz.
 
-Havuzdaki Aktif Maçlar (TSİ):
+Nesine Bültenindeki Aktif Maçlar (TSİ):
 {aday_df.to_string(index=False)}
 
 GÖREVİN:
 Google Arama ile takımların güncel durumunu doğrula ve 3 FARKLI KUPON oluştur:
 
 ### 1️⃣ İDEAL KUPON (Yüksek Güvenli & Akıllı İddaa Seçimleri — 3 Maç)
-- Formu, kalitesi ve tarihsel verisi birbirini doğrulayan 3 sağlam ve çeşitli İddaa seçimi.
+- Formu, kalitesi ve tarihsel verisi birbirini doğrulayan 3 sağlam seçim (her biri >= 1.25 oran).
 
 ### 2️⃣ KOMBİNE / VALUE KUPON (Orta Risk & Yüksek Değer — 3-4 Maç)
 - MS+Gol komboları, Takım Gol, Yarı Bazlı Goller ve Gol+Korner kombolarından oluşan akıllı kupon.
@@ -624,6 +657,6 @@ Google Arama ile takımların güncel durumunu doğrula ve 3 FARKLI KUPON oluşt
 ### 3️⃣ BOMBA / SÜRPRİZ KUPON (2/1, 1/2, Handikap & Yüksek Değer — 3 Maç)
 - Geri dönüş (İY/MS 2/1 - 1/2), MS+KG veya fark/sürpriz sinyali güçlü kupon.
 
-Her maç için: Maç Adı, Saat (TSİ), ***Net İddaa.com Tercihi***, Tutma İhtimali (%) ve insani, akıcı sentez gerekçesini yaz.
+Her maç için: Maç Adı, Saat (TSİ), ***Net İddaa.com Tercihi*** — Oran: **X.XX**, Tutma İhtimali (%) ve insani, akıcı sentez gerekçesini yaz.
 """
     return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.75)
