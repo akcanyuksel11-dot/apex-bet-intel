@@ -78,14 +78,14 @@ def _nesine_tarih_coz(ev):
 
 def _market_etiket_standartlastir(mtid, mn, sov, n_val):
     """
-    Yalnizca tam ve gecerli Iddaa/Nesine market isimlerini uretir.
-    Hatali 'IY/MS 2' gibi bozuk etiketleri kesinlikle eler.
+    Nesine'deki tum 10 ana sekmedeki (Taraf, Alt/Ust, Devre, Oyuncu, Goller,
+    Kombo, Takim, Ozel, Skor, Korner/Kart) marketleri standartlastirir.
     """
     mn_l = str(mn or "").lower().strip()
     sov_s = str(sov or "").strip().replace(",", ".")
     n_s = str(n_val or "").strip()
 
-    # 1. Mac Sonucu
+    # 1. TARAF: Mac Sonucu
     if mtid == 1 or mn_l == "maç sonucu":
         if n_s == "1":
             return "MS 1"
@@ -95,7 +95,7 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return "MS 2"
         return None
 
-    # 2. Cifte Sans
+    # 2. TARAF: Cifte Sans
     if mtid == 2 or "çifte şans" in mn_l:
         if n_s in ("1-0", "1-X", "10", "1X"):
             return "Çifte Şans 1-0"
@@ -105,8 +105,13 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return "Çifte Şans 0-2"
         return None
 
-    # 3. Toplam Gol Alt/Ust
-    if "alt/üst" in mn_l and "1. yarı" not in mn_l and "ilk yarı" not in mn_l and "ev" not in mn_l and "dep" not in mn_l and "takım" not in mn_l and "maç sonucu" not in mn_l:
+    # 3. TARAF: Handikapli Mac Sonucu
+    if "handikaplı maç sonucu" in mn_l and n_s in ("1", "0", "X", "2"):
+        t = "0" if n_s == "X" else n_s
+        return f"Handikaplı MS {t} ({sov_s})" if sov_s else f"Handikaplı MS {t}"
+
+    # 4. ALT/UST: Toplam Gol Alt/Ust
+    if "alt/üst" in mn_l and all(x not in mn_l for x in ["1. yarı", "ilk yarı", "2. yarı", "ikinci yarı", "ev", "dep", "takım", "maç sonucu", "korner", "kart"]):
         if sov_s in ("1.5", "2.5", "3.5", "4.5"):
             if n_s == "Alt":
                 return f"{sov_s} Gol Alt"
@@ -114,15 +119,24 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
                 return f"{sov_s} Gol Üst"
         return None
 
-    # 4. Karsilikli Gol
-    if (mtid == 6 or "karşılıklı gol" in mn_l) and "1. yarı" not in mn_l and "maç sonucu" not in mn_l:
+    # 5. GOLLER: Karsilikli Gol
+    if (mtid == 6 or "karşılıklı gol" in mn_l) and all(x not in mn_l for x in ["1. yarı", "2. yarı", "maç sonucu"]):
         if n_s == "Var":
             return "KG Var"
         if n_s == "Yok":
             return "KG Yok"
         return None
 
-    # 5. Ilk Yari Sonucu
+    # 6. GOLLER: Toplam Gol Araligi & Tek/Cift & Ilk/Son Gol
+    if "toplam gol aralığı" in mn_l and n_s in ("0-1", "2-3", "4-5", "6+"):
+        return f"Toplam Gol {n_s}"
+    if "tek/çift" in mn_l or "tek / çift" in mn_l:
+        if n_s in ("Tek", "Çift"):
+            return f"Toplam Gol {n_s}"
+    if "ilk gol" in mn_l or "1. golü" in mn_l:
+        return f"İlk Gol: {n_s}"
+
+    # 7. DEVRE: Ilk Yari / Ikinci Yari Sonucu & Alt/Ust & IY/MS
     if mtid == 7 or mn_l in ("1. yarı sonucu", "ilk yarı sonucu"):
         if n_s == "1":
             return "İY 1"
@@ -132,23 +146,26 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return "İY 2"
         return None
 
-    # 6. 1. Yari / Mac Sonucu (Sadece 1/1, 2/2, 1/2, 2/1, 0/1, 0/2, 1/0, 2/0, 0/0 kabul edilir!)
+    if ("1. yarı" in mn_l or "ilk yarı" in mn_l) and "alt/üst" in mn_l:
+        if sov_s in ("0.5", "1.5", "2.5") and n_s in ("Alt", "Üst"):
+            return f"İY {sov_s} Gol {n_s}"
+        return None
+
+    if ("2. yarı" in mn_l or "ikinci yarı" in mn_l) and "alt/üst" in mn_l:
+        if sov_s in ("0.5", "1.5", "2.5") and n_s in ("Alt", "Üst"):
+            return f"2. Yarı {sov_s} Gol {n_s}"
+        return None
+
     if mtid == 8 or "1. yarı / maç sonucu" in mn_l or "ilk yarı / maç sonucu" in mn_l:
         temiz_iyms = n_s.replace("-", "/").replace("X", "0").replace("x", "0")
         if temiz_iyms in GECERLI_IY_MS:
             return f"İY/MS {temiz_iyms}"
         return None
 
-    # 7. Ilk Yari Alt/Ust
-    if ("1. yarı" in mn_l or "ilk yarı" in mn_l) and "alt/üst" in mn_l:
-        if sov_s in ("0.5", "1.5", "2.5"):
-            if n_s == "Alt":
-                return f"İY {sov_s} Gol Alt"
-            if n_s == "Üst":
-                return f"İY {sov_s} Gol Üst"
-        return None
+    if "en çok gol olacak yarı" in mn_l or "hangi yarıda daha fazla gol" in mn_l:
+        return f"En Çok Gol Yarı: {n_s}"
 
-    # 8. Mac Sonucu ve Alt/Ust Kombosu
+    # 8. KOMBO: MS + Alt/Ust ve MS + KG
     if "maç sonucu ve" in mn_l and "alt/üst" in mn_l:
         taraf = "MS 1" if n_s.startswith("1") else ("MS 2" if n_s.startswith("2") else ("MS 0" if n_s.startswith(("0", "X")) else ""))
         yon = "Üst" if "üst" in n_s.lower() else ("Alt" if "alt" in n_s.lower() else "")
@@ -157,7 +174,6 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return f"{taraf} ve {barem} {yon}"
         return None
 
-    # 9. Mac Sonucu ve KG Kombosu
     if "maç sonucu ve karşılıklı gol" in mn_l:
         taraf = "MS 1" if n_s.startswith("1") else ("MS 2" if n_s.startswith("2") else ("MS 0" if n_s.startswith(("0", "X")) else ""))
         kg = "KG Var" if "var" in n_s.lower() else ("KG Yok" if "yok" in n_s.lower() else "")
@@ -165,7 +181,7 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return f"{taraf} ve {kg}"
         return None
 
-    # 10. Ev / Deplasman Takim Alt/Ust
+    # 9. TAKIM: Ev / Deplasman Takim Alt/Ust & Takim Gol Yemeden Kazanir
     if ("ev sahibi" in mn_l or "1. takım" in mn_l) and "alt/üst" in mn_l and sov_s in ("0.5", "1.5", "2.5"):
         if n_s in ("Alt", "Üst"):
             return f"Ev Sahibi {sov_s} {n_s}"
@@ -176,14 +192,21 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return f"Deplasman {sov_s} {n_s}"
         return None
 
-    # 11. Toplam Gol Araligi
-    if "toplam gol aralığı" in mn_l and n_s in ("0-1", "2-3", "4-5", "6+"):
-        return f"Toplam Gol {n_s}"
+    if "gol yemeden kazanır" in mn_l:
+        return f"{mn}: {n_s}"
 
-    # 12. Handikapli Mac Sonucu
-    if "handikaplı maç sonucu" in mn_l and n_s in ("1", "0", "X", "2"):
-        t = "0" if n_s == "X" else n_s
-        return f"Handikaplı MS {t} ({sov_s})" if sov_s else f"Handikaplı MS {t}"
+    # 10. KORNER / KART, OYUNCU, SKOR, OZEL
+    if "korner" in mn_l or "kart" in mn_l:
+        return f"{mn} ({sov_s}): {n_s}" if sov_s else f"{mn}: {n_s}"
+
+    if "gol atar" in mn_l or "oyuncu" in mn_l:
+        return f"Oyuncu ({mn}): {n_s}"
+
+    if "maç skoru" in mn_l:
+        return f"Skor: {n_s}"
+
+    if mn and n_s:
+        return f"{mn} ({sov_s}): {n_s}" if sov_s else f"{mn}: {n_s}"
 
     return None
 
@@ -350,15 +373,10 @@ def _nesine_ham_veri_cek():
 
 
 def nesine_bulten_getir():
-    """
-    Nesine.com ve Iddaa.com bultenlerinden gercek oranlari ceker;
-    her maci Mackolik takim ID'leriyle eslestirir.
-    """
     simdi = simdi_tr()
     bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
     bitis_tr = bugun_baslangic + timedelta(days=7)
 
-    # 7 gunluk Mackolik mac listesini onceden cek
     mackolik_havuz = {}
     for i in range(7):
         g_str = (bugun_baslangic + timedelta(days=i)).strftime("%d.%m.%Y")
@@ -402,7 +420,6 @@ def nesine_bulten_getir():
                         marketler[k] = val
                 break
 
-        # Mackolik takim ID eslestirmesi
         m_id = m_ev_id = m_dep_id = None
         for m_row in mackolik_havuz.get(tarih_str, []):
             if isinstance(m_row, list) and len(m_row) >= 6:
