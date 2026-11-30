@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 import pandas as pd
-from bulten_cek import nesine_bulten_getir, mac_detay_marketleri_getir, GUN_ISIMLERI, KOLONLAR
+from bulten_cek import iddaa_bulten_getir, mac_detay_marketleri_getir, GUN_ISIMLERI, KOLONLAR
 from veri_guncelleyici import havuzu_guncelle_ve_birlestir
 from analiz_motoru import (
     veritabani_yukle,
@@ -18,6 +18,7 @@ from analiz_motoru import (
 
 KULLANICILAR = {"akcan": "1234", "arkadas1": "mac2026", "arkadas2": "analiz2026"}
 AYAR_DOSYASI = "ayarlar.json"
+HAZIR_BULTEN_DOSYASI = "hazir_bulten.json"
 TR_TZ = timezone(timedelta(hours=3))
 
 st.set_page_config(page_title="APEX BET-INTEL | VIP Maç İstihbarat", page_icon="⚡", layout="wide")
@@ -89,7 +90,7 @@ def md_temizle(metin):
 
 
 if not st.session_state.get("giris_yapildi"):
-    st.markdown("<div class='giris-kutu'><h2>⚡ APEX BET-INTEL</h2><p style='color:#94a3b8;'>Nesine & İddaa Resmi Oranlar • Sadece Maçkolik İstatistik İstihbaratı</p></div>", unsafe_allow_html=True)
+    st.markdown("<div class='giris-kutu'><h2>⚡ APEX BET-INTEL</h2><p style='color:#94a3b8;'>İddaa Merkezi Oranlar • ESPN + İç/Dış Saha + Edge Değer Motoru</p></div>", unsafe_allow_html=True)
     _, orta, _ = st.columns([1.2, 1.3, 1.2])
     with orta.form("giris"):
         k_adi = st.text_input("Kullanıcı Adı")
@@ -109,12 +110,22 @@ def cached_veritabani(zorla_yenile=False):
     return havuzu_guncelle_ve_birlestir(ana_df, zorla_yenile=zorla_yenile)
 
 
-@st.cache_data(ttl=300, show_spinner="Nesine + İddaa resmi bülten ve Maçkolik eşleşmeleri çekiliyor...")
+@st.cache_data(ttl=300, show_spinner="İddaa Merkezi resmi bülten ve 10 sekme oranları çekiliyor...")
 def cached_bulten(gun_anahtari):
-    return nesine_bulten_getir()
+    if os.path.exists(HAZIR_BULTEN_DOSYASI):
+        try:
+            yas_sn = datetime.now().timestamp() - os.path.getmtime(HAZIR_BULTEN_DOSYASI)
+            if yas_sn < 10800:
+                df_h = pd.read_json(HAZIR_BULTEN_DOSYASI, orient="records")
+                if not df_h.empty and "Mac_Zamani" in df_h.columns:
+                    df_h["Mac_Zamani"] = pd.to_datetime(df_h["Mac_Zamani"], errors="coerce")
+                    return df_h
+        except Exception:
+            pass
+    return iddaa_bulten_getir()
 
 
-@st.cache_data(ttl=300, show_spinner="Maçkolik + tüm 241.357+ maçlık havuz taranıyor...")
+@st.cache_data(ttl=300, show_spinner="ESPN + İç/Dış Saha + Tüm Havuz + Edge analizi yapılıyor...")
 def cached_bankolar(df_g, df_b, min_y):
     return gunun_bankolarini_tara(df_g, df_b, min_yuzde=min_y)
 
@@ -211,7 +222,7 @@ haftalik_gunler = haftalik_gunleri_olustur()
 with st.sidebar:
     st.markdown("### ⚡ APEX BET-INTEL")
     st.caption(f"👤 **{st.session_state['aktif_kullanici']}** · 🕒 TSİ (UTC+3)")
-    st.info(f"📚 Tam Havuz: **{len(df_gecmis):,}** maç (+{eklenen_mac:,} güncel)\n\n📡 İstatistik: **Sadece Maçkolik** · Tarama: **Kısıtlamasız Tam Havuz**")
+    st.info(f"📚 Tam Havuz: **{len(df_gecmis):,}** maç (+{eklenen_mac:,} güncel)\n\n📡 Veri: **İddaa API + ESPN API** · Kilit: **Edge & Mantık Kilidi**")
     sayfa = st.radio("📌 Menü", MENULER, key="nav_sayfa")
     st.divider()
     kayitli_key = api_key_yukle()
@@ -236,7 +247,7 @@ with st.sidebar:
 if sayfa == MENULER[0]:
     u1, u2 = st.columns([2.4, 1.3])
     u1.title("🏠 Haftalık Maç Programı & 2/1-1/2 Radarı")
-    u1.caption(f"⏱️ Türkiye Saati: **{simdi_tr().strftime('%d.%m.%Y %H:%M')}** · Nesine/İddaa Bülteni: **{len(df_aktif)}** maç")
+    u1.caption(f"⏱️ Türkiye Saati: **{simdi_tr().strftime('%d.%m.%Y %H:%M')}** · İddaa Merkezi Bülten: **{len(df_aktif)}** maç")
     with u2:
         st.markdown("<br>", unsafe_allow_html=True)
         if st.button("🍀 Bugün Şanslı Hissediyorum!", type="primary", use_container_width=True):
@@ -251,7 +262,7 @@ if sayfa == MENULER[0]:
                     havuz = df_aktif[df_aktif["Tarih"] == bugun_t].reset_index(drop=True)
                 if havuz.empty:
                     havuz = df_aktif.copy()
-                with st.spinner(f"Nesine/İddaa resmi oranları + Maçkolik + {len(df_gecmis):,} maçlık tam havuz taranıyor..."):
+                with st.spinner("İddaa resmi oranları + ESPN + tüm havuz taranıyor..."):
                     sm, sy = sansli_mac_oner(api_key, df_gecmis, havuz)
                     st.session_state.update({"sansli_mac": sm, "sansli_yorum": sy})
 
@@ -313,7 +324,7 @@ if sayfa == MENULER[0]:
                                 if not api_key:
                                     st.error("Sol menüden API Anahtarını gir!")
                                 else:
-                                    with st.spinner(f"{r['Mac_Adi']} Maçkolik + {len(df_gecmis):,} maçlık tam havuzla analiz ediliyor..."):
+                                    with st.spinner(f"{r['Mac_Adi']} analiz ediliyor..."):
                                         analiz_calistir(api_key, df_gecmis, r.to_dict(), MENULER[0])
                                     st.session_state["hedef_sayfa_gecis"] = MENULER[2]
                                     st.rerun()
@@ -353,18 +364,18 @@ if sayfa == MENULER[0]:
                         st.divider()
 
 elif sayfa == MENULER[1]:
-    st.title("🔥 Bankolarım — Doğrulanmış Ana Tercihler (1.25 – 2.15)")
-    st.caption(f"Kaynak: **Maçkolik (%55) + Tüm {len(df_gecmis):,} Maçlık Havuz (%40) + Saha Dışı (%5)** · Banko oran bandı: **1.25 – 2.15**.")
+    st.title("🔥 Bankolarım — Pozitif Değerli (Edge) Ana Tercihler")
+    st.caption(f"Kaynak: **İddaa Merkezi API + ESPN + İç/Dış Saha + Tüm {len(df_gecmis):,} Maçlık Havuz** · Oran Bandı: **1.25 – 2.15**.")
 
     if df_aktif.empty:
         st.warning("Aktif maç bulunamadı.")
     else:
         b1, b2, b3 = st.columns([1.2, 1.0, 1.4])
         sec_gun_t = b1.selectbox("📅 Gün Seçin", haftalik_gunler, format_func=lambda x: x[1], key="banko_gun_s")[0]
-        min_y = b2.slider("Min. Model İhtimali (%)", 68, 92, 72, key="banko_min_y")
+        min_y = b2.slider("Min. Model İhtimali (%)", 65, 92, 70, key="banko_min_y")
         lig_f = b3.selectbox("Lig Kapsamı", ["🌍 Tüm Bülten", "🏆 5 Büyük Lig + Süper Lig & UEFA"], key="banko_lig_s")
         kat_f = st.multiselect(
-            "Nesine Market Sekmesi Filtresi",
+            "İddaa Market Sekmesi Filtresi",
             ["Kombo", "Takım", "Alt/Üst", "Goller", "Taraf", "Devre", "Korner/Kart"],
             default=["Kombo", "Takım", "Alt/Üst", "Goller", "Taraf", "Devre", "Korner/Kart"],
         )
@@ -380,22 +391,22 @@ elif sayfa == MENULER[1]:
             bdf = bdf[bdf["Kategori"].isin(kat_f)].reset_index(drop=True)
 
         if bdf.empty:
-            st.info("Seçili gün ve filtrede 1.25 – 2.15 bandında doğrulanmış banko bulunamadı.")
+            st.info("Seçili gün ve filtrede kriterlere uyan banko bulunamadı.")
         else:
-            st.success(f"🎯 **{len(bdf)}** adet tutarlı ve gerçekçi oranlı banko tercih bulundu.")
+            st.success(f"🎯 **{len(bdf)}** adet pozitif değer (Edge) avantajlı banko bulundu.")
             for idx, r in bdf.head(60).iterrows():
                 with st.container(border=True):
                     c1, c2, c3, c4, c5 = st.columns([1.1, 2.6, 2.5, 1.5, 1.2])
                     c1.markdown(f"**⏰ {r['Saat']}**<br><span style='color:#94a3b8;font-size:12px;'>{r['Lig']}</span>", unsafe_allow_html=True)
                     c2.markdown(f"**{r['Mac_Adi']}**<br><span style='color:#38bdf8;font-size:12px;'>📊 {r.get('Mackolik_Ozet', '')}</span>", unsafe_allow_html=True)
                     c3.markdown(f"📌 ***{r['Banko_Tercih']}*** — Resmi Oran: **{r['Oran']:.2f}**<br>`{r['Kategori']}`", unsafe_allow_html=True)
-                    rz = "rozet-90" if r["Ihtimal_%"] >= 85 else "rozet-80"
-                    c4.markdown(f"<span class='{rz}'>%{r['Ihtimal_%']} Model İhtimali</span>", unsafe_allow_html=True)
+                    rz = "rozet-90" if r["Ihtimal_%"] >= 82 else "rozet-80"
+                    c4.markdown(f"<span class='{rz}'>%{r['Ihtimal_%']} ({r.get('Edge_%', 0):+.1f}% Edge)</span>", unsafe_allow_html=True)
                     if c5.button("🔍 İncele", key=f"bg_{sec_gun_t}_{idx}", use_container_width=True):
                         if not api_key:
                             st.error("API anahtarı gir!")
                         else:
-                            with st.spinner(f"Maçkolik + {len(df_gecmis):,} maçlık tam havuz sentezleniyor..."):
+                            with st.spinner("Derin analiz hazırlanıyor..."):
                                 analiz_calistir(api_key, df_gecmis, g_df.iloc[int(r["Row_Index"])].to_dict(), MENULER[1])
                             st.session_state["hedef_sayfa_gecis"] = MENULER[2]
                             st.rerun()
@@ -410,8 +421,8 @@ elif sayfa == MENULER[2]:
         st.title("📊 Derin Maç Analiz Odası")
 
     with st.expander("✍️ Başka Bir Maç Seç veya Nesine / İddaa Görseli Yükle", expanded=("son_rapor" not in st.session_state)):
-        kaynak = st.radio("Kaynak:", ["Nesine / İddaa Bülteninden Seç", "Manuel Giriş"], horizontal=True)
-        if kaynak == "Nesine / İddaa Bülteninden Seç" and not df_aktif.empty:
+        kaynak = st.radio("Kaynak:", ["İddaa Bülteninden Seç", "Manuel Giriş"], horizontal=True)
+        if kaynak == "İddaa Bülteninden Seç" and not df_aktif.empty:
             etk = [f"{r['Tarih']} ({r['Gun_Adi']}) {r['Saat']} | {r['Lig']} — {r['Mac_Adi']}" for _, r in df_aktif.iterrows()]
             sec_m = df_aktif.iloc[st.selectbox("Maç Seçin:", range(len(etk)), format_func=lambda i: etk[i])].to_dict()
         else:
@@ -430,11 +441,11 @@ elif sayfa == MENULER[2]:
             }
 
         yuklenen_gorseller = st.file_uploader(
-            "📸 Nesine / İddaa Market Ekran Görüntüsü Yükle (İsteğe Bağlı — Birden Fazla Seçebilirsin)",
+            "📸 İddaa / Nesine Market Ekran Görüntüsü Yükle (İsteğe Bağlı)",
             type=["png", "jpg", "jpeg", "webp"],
             accept_multiple_files=True,
         )
-        not_i = st.text_input("Özel Not / Saha Dışı Bilgi (İsteğe bağlı)", placeholder="Örn: Deplasman takımı seyirci cezası veya sakatlıklar nedeniyle eksik kadroyla çıkıyor")
+        not_i = st.text_input("Özel Not / Saha Dışı Bilgi (İsteğe bağlı)", placeholder="Örn: Deplasman takımı eksik kadroyla çıkıyor")
         if st.button("🚀 Bütünsel Analizi Başlat", type="primary", use_container_width=True):
             if not api_key:
                 st.error("API anahtarı gir!")
@@ -443,7 +454,7 @@ elif sayfa == MENULER[2]:
                 if yuklenen_gorseller:
                     for dosya in yuklenen_gorseller:
                         gorsel_paket.append((dosya.type or "image/png", dosya.read()))
-                with st.spinner(f"Maçkolik (%55) + Tüm {len(df_gecmis):,} Maçlık Havuz (%40) + Saha Dışı (%5) sentezleniyor..."):
+                with st.spinner("İddaa API + ESPN + İç/Dış Saha + Tüm Havuz sentezleniyor..."):
                     analiz_calistir(
                         api_key,
                         df_gecmis,
@@ -457,7 +468,7 @@ elif sayfa == MENULER[2]:
     if "son_rapor" in st.session_state:
         rp, oz, mb = st.session_state["son_rapor"], st.session_state["son_ozet"], st.session_state["son_mac_bilgisi"]
         mk = oz.get("Mackolik") or {}
-        acik_m_sayisi = len(mb.get("Nesine_Marketler") or {})
+        acik_m_sayisi = len(oz.get("Acik_Marketler") or {})
         orneklem_n = oz.get("Orneklem_Sayisi", len(st.session_state["son_benzer_df"]))
         toplam_h = oz.get("Toplam_Havuz", len(df_gecmis))
 
@@ -465,56 +476,61 @@ elif sayfa == MENULER[2]:
         st.header(f"⚽ {mb['Mac_Adi']}")
         st.caption(
             f"🏆 {mb.get('Lig', '')} | 📅 {mb.get('Tarih', '')} · ⏰ {mb.get('Saat', '')} (TSİ) | "
-            f"Nesine/İddaa MS: 1 (**{oz.get('Nesine_Oran_1', '-')}**) · 0 (**{oz.get('Nesine_Oran_X', '-')}**) · 2 (**{oz.get('Nesine_Oran_2', '-')}**) | "
-            f"Açık Market (1.25+): **{acik_m_sayisi}** adet | Taranan Havuz: **{toplam_h:,}** maç -> Eşleşen: **{orneklem_n:,}** maç"
+            f"İddaa MS: 1 (**{oz.get('Nesine_Oran_1', '-')}**) · 0 (**{oz.get('Nesine_Oran_X', '-')}**) · 2 (**{oz.get('Nesine_Oran_2', '-')}**) | "
+            f"Açık Market (1.25+): **{acik_m_sayisi}** | Eşleşen Havuz: **{orneklem_n:,}** / {toplam_h:,}"
         )
 
-        karne_parcalari = ["<b>📡 MAÇKOLİK CANLI KARNE (%55 Ağırlık):</b>"]
+        karne_parcalari = [f"<b>📡 {mk.get('kaynak', 'CANLI KARNE')} (%55 Ağırlık):</b>"]
         if mk.get("ev_sira") or mk.get("dep_sira"):
-            e_s = f"{mk['ev_sira']}. sıra ({mk['ev_puan']}p)" if mk.get("ev_sira") else "Maçkolik web teyitli"
-            d_s = f"{mk['dep_sira']}. sıra ({mk['dep_puan']}p)" if mk.get("dep_sira") else "Maçkolik web teyitli"
-            karne_parcalari.append(f"Puan Durumu: <b>{e_s}</b> vs <b>{d_s}</b>")
+            karne_parcalari.append(f"Sıra/Puan: <b>{mk.get('ev_sira') or '?'}. ({mk.get('ev_puan') or '?'}p)</b> vs <b>{mk.get('dep_sira') or '?'}. ({mk.get('dep_puan') or '?'}p)</b>")
         if mk.get("ev_form") or mk.get("dep_form"):
-            karne_parcalari.append(f"Son 5 Maç Formu: <b>{mk.get('ev_form') or 'Web Teyitli'}</b> vs <b>{mk.get('dep_form') or 'Web Teyitli'}</b>")
+            karne_parcalari.append(f"Form: <b>{mk.get('ev_form') or '-'}</b> vs <b>{mk.get('dep_form') or '-'}</b>")
         karne_parcalari.append(
-            f"Gol Ortalaması: Ev <b>{mk.get('ev_atilan_ort')}</b> attı / <b>{mk.get('ev_yenilen_ort')}</b> yedi · "
+            f"İç/Dış Saha Ort: Ev <b>{mk.get('ev_atilan_ort')}</b> attı / <b>{mk.get('ev_yenilen_ort')}</b> yedi · "
             f"Dep <b>{mk.get('dep_atilan_ort')}</b> attı / <b>{mk.get('dep_yenilen_ort')}</b> yedi "
-            f"(Beklenti: <b>{mk.get('lambda_ev')} - {mk.get('lambda_dep')}</b>)"
+            f"(xG: <b>{mk.get('lambda_ev')} - {mk.get('lambda_dep')}</b>)"
         )
-
-        ust_satir = " &nbsp;|&nbsp; ".join(karne_parcalari)
-        alt_parcalar = []
-        if mk.get("ev_gol_dakikalari") or mk.get("dep_gol_dakikalari"):
-            alt_parcalar.append(
-                f"<b>⏱️ Gol Dakikaları:</b> Ev: {mk.get('ev_gol_dakikalari') or 'Maçkolik web aramasıyla eklendi'} · "
-                f"Dep: {mk.get('dep_gol_dakikalari') or 'Maçkolik web aramasıyla eklendi'}"
-            )
-        if mk.get("ev_golculer") or mk.get("dep_golculer"):
-            alt_parcalar.append(
-                f"<b>👟 Golcüler:</b> Ev [{', '.join(mk.get('ev_golculer') or ['-'])}] · "
-                f"Dep [{', '.join(mk.get('dep_golculer') or ['-'])}]"
-            )
-        alt_satir = ("<br>" + " &nbsp;|&nbsp; ".join(alt_parcalar)) if alt_parcalar else ""
-
-        st.markdown(f"<div class='mack-kart'>{ust_satir}{alt_satir}</div>", unsafe_allow_html=True)
+        karne_parcalari.append(f"Dinlenme: <b>{mk.get('yorgunluk_notu')}</b>")
+        st.markdown(f"<div class='mack-kart'>{' &nbsp;|&nbsp; '.join(karne_parcalari)}</div>", unsafe_allow_html=True)
 
         st.markdown(
-            f"<div class='hikaye-kutu'><b>📖 MAÇ HİKAYESİ & DETAYLI GEREKÇELENDİRME (%55 Maçkolik · %40 Tam Havuz [{orneklem_n:,} Eşleşen Maç] · %5 Saha Dışı)</b>{html_formatla(rp['hikaye'])}</div>",
+            f"<div class='hikaye-kutu'><b>📖 MAÇ HİKAYESİ & DETAYLI GEREKÇELENDİRME</b>{html_formatla(rp['hikaye'])}</div>",
             unsafe_allow_html=True,
         )
+
+        b1 = oz.get("Kilitli_Banko_1")
+        b2 = oz.get("Kilitli_Banko_2")
+        k_skor = oz.get("Kilitli_Skorlar") or []
+
+        kilit_html = ""
+        if b1 and b2:
+            kilit_html = (
+                f"<div style='background:rgba(0,0,0,0.28);padding:10px;border-radius:10px;margin-bottom:8px;'>"
+                f"🔒 <b>1. Banko:</b> <span style='color:#fde047;font-weight:800;'>{b1['tercih']}</span> — Oran: <b>{b1['oran']:.2f}</b> (%{b1['ihtimal']} | Edge: {b1['edge']:+.1f}%)<br>"
+                f"🔒 <b>2. Banko:</b> <span style='color:#fde047;font-weight:800;'>{b2['tercih']}</span> — Oran: <b>{b2['oran']:.2f}</b> (%{b2['ihtimal']} | Edge: {b2['edge']:+.1f}%)"
+                f"</div>"
+            )
+
+        skor_kilit_html = ""
+        if len(k_skor) >= 2:
+            skor_kilit_html = (
+                f"<div style='background:rgba(0,0,0,0.28);padding:10px;border-radius:10px;margin-bottom:8px;'>"
+                f"🔒 <b>1. Skor:</b> <span style='color:#fde047;font-weight:800;'>{k_skor[0][0]}</span> (%{k_skor[0][1]})<br>"
+                f"🔒 <b>2. Skor:</b> <span style='color:#fde047;font-weight:800;'>{k_skor[1][0]}</span> (%{k_skor[1][1]})"
+                f"</div>"
+            )
+
         c_b, c_s, c_k = st.columns([1.45, 1.0, 1.0])
         c_b.markdown(
-            f"<div class='banko-kutu'><b>🛡️ 1. & 2. BANKO TERCİHLER (1.25 – 2.15 BANDI)</b>{html_formatla(rp['banko'])}</div>",
+            f"<div class='banko-kutu'><b>🛡️ 1. & 2. BANKO TERCİHLER (MANTIK & EDGE KİLİTLİ)</b>{kilit_html}{html_formatla(rp['banko'])}</div>",
             unsafe_allow_html=True,
         )
         c_s.markdown(
             f"<div class='surpriz-kutu'><b>💣 BEKLENEN TAKTİK SÜRPRİZ</b>{html_formatla(rp['surpriz'])}</div>",
             unsafe_allow_html=True,
         )
-        arsiv = " | ".join([f"{s} (%{p})" for s, p in oz.get("En_Sik_2_Skor", [])])
         c_k.markdown(
-            f"<div class='skor-kutu'><b>🎯 BANKOYLA UYUMLU EN OLASI 2 SKOR</b>{html_formatla(rp.get('skorlar', ''))}"
-            f"<div style='font-size:12px;color:#bae6fd;margin-top:6px;'>Ham Model Top 2: {arsiv}</div></div>",
+            f"<div class='skor-kutu'><b>🎯 BANKOYLA %100 UYUMLU 2 SKOR</b>{skor_kilit_html}{html_formatla(rp.get('skorlar', ''))}</div>",
             unsafe_allow_html=True,
         )
 
@@ -522,7 +538,7 @@ elif sayfa == MENULER[2]:
         g1, g2 = st.columns(2)
         with g1.container(border=True):
             st.markdown("#### 🏆 Taraf & Handikap")
-            st.caption(f"Harmanlanmış İhtimal -> MS1 %{oz['MS']['Gercek_1_%']} | MSX %{oz['MS']['Gercek_X_%']} | MS2 %{oz['MS']['Gercek_2_%']}")
+            st.caption(f"Harmanlanmış -> MS1 %{oz['MS']['Gercek_1_%']} | MSX %{oz['MS']['Gercek_X_%']} | MS2 %{oz['MS']['Gercek_2_%']}")
             st.markdown(md_temizle(rp["ms"]))
         with g2.container(border=True):
             st.markdown(f"#### ⚽ Alt/Üst, Goller, Takım & Kombo (Beklenti: {oz['Gol']['Ort_Toplam_Gol']})")
@@ -548,7 +564,7 @@ elif sayfa == MENULER[2]:
             st.markdown(md_temizle(rp["kart"]))
 
         benzer_tablo = st.session_state["son_benzer_df"]
-        with st.expander(f"📊 Tam Havuz ({toplam_h:,} Maç) Taranarak Bulunan En Benzer {len(benzer_tablo):,} Maçın Tamamı (%40 Bileşen)"):
+        with st.expander(f"📊 Tam Havuz ({toplam_h:,} Maç) Taranarak Bulunan En Benzer {len(benzer_tablo):,} Maç (%40 Bileşen)"):
             st.dataframe(benzer_tablo, use_container_width=True, hide_index=True, height=440)
 
 elif sayfa == MENULER[3]:
@@ -577,7 +593,7 @@ elif sayfa == MENULER[3]:
                 if not api_key:
                     st.error("API anahtarı gir!")
                 else:
-                    with st.spinner(f"Resmi Nesine/İddaa oranları + Maçkolik + tüm {len(df_gecmis):,} maçlık havuzla kuponlar hazırlanıyor..."):
+                    with st.spinner("Kuponlar hazırlanıyor..."):
                         st.session_state["kup_ana"] = bolgesel_kuponlar_uret(api_key, df_gecmis, ana_b, "5 Büyük Lig + Süper Lig & UEFA")
             if "kup_ana" in st.session_state:
                 with st.container(border=True):
@@ -589,7 +605,7 @@ elif sayfa == MENULER[3]:
                 if not api_key:
                     st.error("API anahtarı gir!")
                 else:
-                    with st.spinner(f"Resmi Nesine/İddaa oranları + Maçkolik + tüm {len(df_gecmis):,} maçlık havuzla kuponlar hazırlanıyor..."):
+                    with st.spinner("Kuponlar hazırlanıyor..."):
                         st.session_state["kup_dun"] = bolgesel_kuponlar_uret(api_key, df_gecmis, periyot_df, "Tüm Bülten")
             if "kup_dun" in st.session_state:
                 with st.container(border=True):

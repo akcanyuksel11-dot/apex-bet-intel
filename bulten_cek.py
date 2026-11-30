@@ -1,7 +1,12 @@
 from datetime import datetime, timezone, timedelta
 import requests
 import pandas as pd
-from mackolik_motoru import mackolik_gunluk_maclar, _takim_eslesme_skoru
+
+try:
+    from istatistik_motoru import takim_eslesme_skoru
+except Exception:
+    def takim_eslesme_skoru(a, b):
+        return 1.0 if str(a).lower().strip() == str(b).lower().strip() else 0.0
 
 TR_TZ = timezone(timedelta(hours=3))
 
@@ -9,18 +14,9 @@ KOLONLAR = [
     "Kod", "Iddaa_ID", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
     "Lig", "Bes_Buyuk_TR", "Ev", "Dep", "Mac_Adi",
     "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25", "Nesine_Marketler",
-    "mackolik_id", "mackolik_ev_id", "mackolik_dep_id",
 ]
 
 GUN_ISIMLERI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
-
-NESINE_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Origin": "https://www.nesine.com",
-    "Referer": "https://www.nesine.com/iddaa",
-}
 
 IDDAA_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -29,18 +25,26 @@ IDDAA_HEADERS = {
     "Referer": "https://www.iddaa.com/",
 }
 
+NESINE_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Origin": "https://www.nesine.com",
+    "Referer": "https://www.nesine.com/iddaa",
+}
+
 GECERLI_IY_MS = {"1/1", "1/0", "1/2", "0/1", "0/0", "0/2", "2/1", "2/0", "2/2"}
 
 ANA_LIG_ANAHTARLARI = [
     "türkiye süper lig", "süper lig",
-    "ingiltere premier lig", "premier lig", "premier league",
-    "ispanya laliga", "ispanya la liga", "la liga",
+    "ingiltere premier", "premier lig", "premier league",
+    "ispanya laliga", "la liga",
     "italya serie a", "serie a",
     "almanya bundesliga", "bundesliga",
     "fransa ligue 1", "ligue 1",
-    "şampiyonlar ligi", "avrupa ligi", "konferans ligi",
-    "uefa",
+    "şampiyonlar ligi", "avrupa ligi", "konferans ligi", "uefa",
 ]
+
+_MARKET_TIPLERI_SOZLUK = {}
 
 
 def simdi_tr():
@@ -54,33 +58,37 @@ def _ana_lig_mi(lig_adi):
     return any(k in l for k in ANA_LIG_ANAHTARLARI)
 
 
-def _nesine_tarih_coz(ev):
-    ts = ev.get("ESD") or ev.get("TS")
-    if ts is not None:
+def _iddaa_market_sozlugu_yukle():
+    global _MARKET_TIPLERI_SOZLUK
+    if _MARKET_TIPLERI_SOZLUK:
+        return _MARKET_TIPLERI_SOZLUK
+    for url in [
+        "https://sportsbookv2.iddaa.com/sportsbook/market-types",
+        "https://aping.iddaa.com/sportsbook/market-types",
+    ]:
         try:
-            val = float(ts)
-            if val > 1e12:
-                val /= 1000.0
-            dt_utc = datetime.fromtimestamp(val, tz=timezone.utc)
-            return dt_utc.astimezone(TR_TZ).replace(tzinfo=None)
-        except Exception:
-            pass
-
-    d_str = str(ev.get("D") or ev.get("DAY") or "").strip()
-    t_str = str(ev.get("T") or ev.get("TIME") or "00:00").strip()[:5]
-    for fmt in ("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M"):
-        try:
-            return datetime.strptime(f"{d_str} {t_str}", fmt)
+            r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
+            if r.status_code == 200:
+                v = r.json()
+                liste = ((v.get("data") or {}).get("marketTypes")) or v.get("marketTypes") or v.get("data") or []
+                if isinstance(liste, list):
+                    for item in liste:
+                        mid = item.get("i") or item.get("id")
+                        mad = item.get("n") or item.get("name")
+                        if mid is not None and mad:
+                            _MARKET_TIPLERI_SOZLUK[int(mid)] = str(mad).strip()
+                if _MARKET_TIPLERI_SOZLUK:
+                    return _MARKET_TIPLERI_SOZLUK
         except Exception:
             continue
-    return None
+    return _MARKET_TIPLERI_SOZLUK
 
 
 def _market_etiket_standartlastir(mtid, mn, sov, n_val):
-    """
-    Nesine'deki tum 10 ana sekmedeki (Taraf, Alt/Ust, Devre, Oyuncu, Goller,
-    Kombo, Takim, Ozel, Skor, Korner/Kart) marketleri standartlastirir.
-    """
+    if not mn and mtid is not None:
+        sozluk = _iddaa_market_sozlugu_yukle()
+        mn = sozluk.get(int(mtid), "")
+
     mn_l = str(mn or "").lower().strip()
     sov_s = str(sov or "").strip().replace(",", ".")
     n_s = str(n_val or "").strip()
@@ -127,7 +135,7 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             return "KG Yok"
         return None
 
-    # 6. GOLLER: Toplam Gol Araligi & Tek/Cift & Ilk/Son Gol
+    # 6. GOLLER: Toplam Gol Araligi & Tek/Cift & Ilk Gol
     if "toplam gol aralığı" in mn_l and n_s in ("0-1", "2-3", "4-5", "6+"):
         return f"Toplam Gol {n_s}"
     if "tek/çift" in mn_l or "tek / çift" in mn_l:
@@ -211,71 +219,11 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
     return None
 
 
-def _nesine_marketleri_coz(ma_listesi):
-    o1 = ox = o2 = ou25 = None
-    marketler = {}
-
-    if not isinstance(ma_listesi, list):
-        return o1, ox, o2, ou25, marketler
-
-    for m in ma_listesi:
-        if not isinstance(m, dict):
-            continue
-        mtid = m.get("MTID")
-        mn = str(m.get("MN") or "").strip()
-        sov = str(m.get("SOV") or "").strip()
-        oca = m.get("OCA") or []
-
-        for oc in oca:
-            if not isinstance(oc, dict):
-                continue
-            n_val = str(oc.get("N") or "").strip()
-            try:
-                oran = round(float(oc.get("O")), 2)
-            except Exception:
-                continue
-            if oran <= 1.01:
-                continue
-
-            etiket = _market_etiket_standartlastir(mtid, mn, sov, n_val)
-            if etiket == "MS 1":
-                o1 = oran
-            elif etiket == "MS 0":
-                ox = oran
-            elif etiket == "MS 2":
-                o2 = oran
-            elif etiket == "2.5 Gol Üst":
-                ou25 = oran
-
-            if etiket and oran >= 1.25:
-                marketler[etiket] = oran
-
-    return o1, ox, o2, ou25, marketler
-
-
-def _iddaa_merkezi_bulten_cek():
-    uc_noktalar = [
-        "https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0",
-        "https://aping.iddaa.com/sportsbook/events?st=1&type=0&version=0",
-    ]
-    for url in uc_noktalar:
-        try:
-            r = requests.get(url, headers=IDDAA_HEADERS, timeout=12)
-            if r.status_code != 200:
-                continue
-            veri = r.json()
-            events = ((veri.get("data") or {}).get("events")) or veri.get("events") or []
-            if events:
-                return events
-        except Exception:
-            continue
-    return []
-
-
 def _iddaa_event_marketleri_coz(iddaa_ev):
     marketler = {}
-    o1 = ox = o2 = None
+    o1 = ox = o2 = ou25 = None
     for m in (iddaa_ev.get("m") or []):
+        mtid = m.get("mt") or m.get("mtid")
         mn = str(m.get("n") or m.get("mn") or "").strip()
         sov = str(m.get("h") or m.get("sov") or "").strip()
         for o in (m.get("o") or []):
@@ -286,22 +234,110 @@ def _iddaa_event_marketleri_coz(iddaa_ev):
                 continue
             if oran <= 1.01:
                 continue
-            etiket = _market_etiket_standartlastir(None, mn, sov, n_val)
+            etiket = _market_etiket_standartlastir(mtid, mn, sov, n_val)
             if etiket == "MS 1":
                 o1 = oran
             elif etiket == "MS 0":
                 ox = oran
             elif etiket == "MS 2":
                 o2 = oran
+            elif etiket == "2.5 Gol Üst":
+                ou25 = oran
             if etiket and oran >= 1.25:
                 marketler[etiket] = oran
-    return o1, ox, o2, marketler
+    return o1, ox, o2, ou25, marketler
+
+
+def _nesine_marketleri_coz(ma_listesi):
+    o1 = ox = o2 = ou25 = None
+    marketler = {}
+    if not isinstance(ma_listesi, list):
+        return o1, ox, o2, ou25, marketler
+    for m in ma_listesi:
+        if not isinstance(m, dict):
+            continue
+        mtid = m.get("MTID")
+        mn = str(m.get("MN") or "").strip()
+        sov = str(m.get("SOV") or "").strip()
+        for oc in (m.get("OCA") or []):
+            if not isinstance(oc, dict):
+                continue
+            n_val = str(oc.get("N") or "").strip()
+            try:
+                oran = round(float(oc.get("O")), 2)
+            except Exception:
+                continue
+            if oran <= 1.01:
+                continue
+            etiket = _market_etiket_standartlastir(mtid, mn, sov, n_val)
+            if etiket == "MS 1":
+                o1 = oran
+            elif etiket == "MS 0":
+                ox = oran
+            elif etiket == "MS 2":
+                o2 = oran
+            elif etiket == "2.5 Gol Üst":
+                ou25 = oran
+            if etiket and oran >= 1.25:
+                marketler[etiket] = oran
+    return o1, ox, o2, ou25, marketler
+
+
+def _iddaa_merkezi_cek():
+    for url in [
+        "https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0",
+        "https://aping.iddaa.com/sportsbook/events?st=1&type=0&version=0",
+    ]:
+        try:
+            r = requests.get(url, headers=IDDAA_HEADERS, timeout=14)
+            if r.status_code == 200:
+                v = r.json()
+                events = ((v.get("data") or {}).get("events")) or v.get("events") or []
+                if events:
+                    return events
+        except Exception:
+            continue
+    return []
+
+
+def _nesine_yedek_cek():
+    for metod, url in [
+        ("GET", "https://cdnbulten.nesine.com/api/bulten/getprebultenfull"),
+        ("GET", "https://bulten.nesine.com/api/bulten/getprebultenfull"),
+    ]:
+        try:
+            r = requests.get(url, headers=NESINE_HEADERS, timeout=14)
+            if r.status_code == 200:
+                v = r.json()
+                ea = ((v.get("sg") or {}).get("EA")) or (((v.get("d") or {}).get("sg") or {}).get("EA")) or []
+                if ea:
+                    return ea
+        except Exception:
+            continue
+    return []
 
 
 def mac_detay_marketleri_getir(mac_bilgisi):
     mevcut = dict(mac_bilgisi.get("Nesine_Marketler") or {})
+    iddaa_id = str(mac_bilgisi.get("Iddaa_ID") or mac_bilgisi.get("Kod") or "").strip()
     kod = str(mac_bilgisi.get("Kod") or "").strip()
-    iddaa_id = str(mac_bilgisi.get("Iddaa_ID") or "").strip()
+
+    if iddaa_id:
+        for url in [
+            f"https://sportsbookv2.iddaa.com/sportsbook/events/{iddaa_id}",
+            f"https://aping.iddaa.com/sportsbook/events/{iddaa_id}",
+        ]:
+            try:
+                r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
+                if r.status_code == 200:
+                    v = r.json()
+                    ev_obj = v.get("data") or v
+                    if isinstance(ev_obj, dict) and ev_obj.get("m"):
+                        _, _, _, _, id_m = _iddaa_event_marketleri_coz(ev_obj)
+                        mevcut.update(id_m)
+                        break
+            except Exception:
+                continue
 
     if kod:
         for url in [
@@ -314,26 +350,8 @@ def mac_detay_marketleri_getir(mac_bilgisi):
                     v = r.json()
                     ma = (v.get("d") or {}).get("MA") or (v.get("sg") or {}).get("MA") or v.get("MA") or []
                     if ma:
-                        _, _, _, _, detay_m = _nesine_marketleri_coz(ma)
-                        mevcut.update(detay_m)
-                        break
-            except Exception:
-                continue
-
-    hedef_id = iddaa_id or kod
-    if hedef_id:
-        for url in [
-            f"https://sportsbookv2.iddaa.com/sportsbook/events/{hedef_id}",
-            f"https://aping.iddaa.com/sportsbook/events/{hedef_id}",
-        ]:
-            try:
-                r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
-                if r.status_code == 200:
-                    v = r.json()
-                    ev_obj = v.get("data") or v
-                    if isinstance(ev_obj, dict) and ev_obj.get("m"):
-                        _, _, _, id_m = _iddaa_event_marketleri_coz(ev_obj)
-                        for k, val in id_m.items():
+                        _, _, _, _, nes_m = _nesine_marketleri_coz(ma)
+                        for k, val in nes_m.items():
                             if k not in mevcut:
                                 mevcut[k] = val
                         break
@@ -343,113 +361,109 @@ def mac_detay_marketleri_getir(mac_bilgisi):
     return {k: round(float(v), 2) for k, v in mevcut.items() if float(v) >= 1.25}
 
 
-def _nesine_ham_veri_cek():
-    uc_noktalar = [
-        ("GET", "https://cdnbulten.nesine.com/api/bulten/getprebultenfull"),
-        ("GET", "https://bulten.nesine.com/api/bulten/getprebultenfull"),
-        ("POST", "https://bulten.nesine.com/api/bulten/getprebultenfull"),
-        ("GET", "https://bulten.nesine.com/api/bulten/getprebulten?sportType=1"),
-    ]
-    for metod, url in uc_noktalar:
-        try:
-            if metod == "GET":
-                r = requests.get(url, headers=NESINE_HEADERS, timeout=14)
-            else:
-                r = requests.post(url, json={"sportType": 1}, headers=NESINE_HEADERS, timeout=14)
-            if r.status_code != 200:
-                continue
-            veri = r.json()
-            if isinstance(veri, dict):
-                ea = (
-                    (veri.get("sg") or {}).get("EA")
-                    or ((veri.get("d") or {}).get("sg") or {}).get("EA")
-                    or veri.get("EA")
-                )
-                if isinstance(ea, list) and len(ea) > 0:
-                    return ea
-        except Exception:
-            continue
-    return []
-
-
-def nesine_bulten_getir():
+def iddaa_bulten_getir():
+    """
+    Birincil Kaynak: Iddaa Merkezi Bahis Sistemi API (10 sekmenin tamami)
+    Ikincil Yedek: Nesine CDN API
+    """
     simdi = simdi_tr()
     bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
     bitis_tr = bugun_baslangic + timedelta(days=7)
 
-    mackolik_havuz = {}
-    for i in range(7):
-        g_str = (bugun_baslangic + timedelta(days=i)).strftime("%d.%m.%Y")
-        mackolik_havuz[g_str] = mackolik_gunluk_maclar(g_str)
-
-    ea_listesi = _nesine_ham_veri_cek()
-    iddaa_listesi = _iddaa_merkezi_bulten_cek()
-
+    _iddaa_market_sozlugu_yukle()
+    iddaa_events = _iddaa_merkezi_cek()
     maclar = []
-    for ev in ea_listesi:
-        if not isinstance(ev, dict):
-            continue
-        spor_tipi = str(ev.get("TYPE") or ev.get("GT") or "1").strip()
-        if spor_tipi != "1":
-            continue
 
-        dt_tr = _nesine_tarih_coz(ev)
-        if dt_tr is None or dt_tr < simdi or dt_tr >= bitis_tr:
-            continue
+    if iddaa_events:
+        for ev in iddaa_events:
+            if not isinstance(ev, dict):
+                continue
+            ts = ev.get("d") or ev.get("ed")
+            if ts is None:
+                continue
+            try:
+                val = float(ts)
+                if val > 1e12:
+                    val /= 1000.0
+                dt_tr = datetime.fromtimestamp(val, tz=timezone.utc).astimezone(TR_TZ).replace(tzinfo=None)
+            except Exception:
+                continue
 
-        ev_takim = str(ev.get("HN") or "").strip()
-        dep_takim = str(ev.get("AN") or "").strip()
-        if not ev_takim or not dep_takim:
-            continue
+            if dt_tr < simdi or dt_tr >= bitis_tr:
+                continue
 
-        tarih_str = dt_tr.strftime("%d.%m.%Y")
-        lig_adi = str(ev.get("LN") or ev.get("LC") or "Genel").strip()
-        kod = str(ev.get("C") or ev.get("CODE") or ev.get("EID") or "")
-        o1, ox, o2, ou25, marketler = _nesine_marketleri_coz(ev.get("MA") or [])
+            ev_takim = str(ev.get("hn") or "").strip()
+            dep_takim = str(ev.get("an") or "").strip()
+            if not ev_takim or not dep_takim:
+                continue
 
-        iddaa_id = ""
-        for iev in iddaa_listesi:
-            if _takim_eslesme_skoru(ev_takim, iev.get("hn", "")) >= 0.5 and _takim_eslesme_skoru(dep_takim, iev.get("an", "")) >= 0.5:
-                iddaa_id = str(iev.get("i") or "")
-                io1, iox, io2, imark = _iddaa_event_marketleri_coz(iev)
-                o1 = o1 or io1
-                ox = ox or iox
-                o2 = o2 or io2
-                for k, val in imark.items():
-                    if k not in marketler:
-                        marketler[k] = val
-                break
+            lig_adi = str(ev.get("cn") or ev.get("ln") or "Genel").strip()
+            iddaa_id = str(ev.get("i") or "")
+            kod = str(ev.get("c") or iddaa_id)
+            o1, ox, o2, ou25, marketler = _iddaa_event_marketleri_coz(ev)
 
-        m_id = m_ev_id = m_dep_id = None
-        for m_row in mackolik_havuz.get(tarih_str, []):
-            if isinstance(m_row, list) and len(m_row) >= 6:
-                if _takim_eslesme_skoru(ev_takim, m_row[2]) >= 0.5 and _takim_eslesme_skoru(dep_takim, m_row[4]) >= 0.5:
-                    m_id = m_row[0]
-                    m_ev_id = m_row[1]
-                    m_dep_id = m_row[3]
-                    break
+            maclar.append({
+                "Kod": kod,
+                "Iddaa_ID": iddaa_id,
+                "Mac_Zamani": dt_tr,
+                "Tarih": dt_tr.strftime("%d.%m.%Y"),
+                "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
+                "Saat": dt_tr.strftime("%H:%M"),
+                "Lig": lig_adi,
+                "Bes_Buyuk_TR": _ana_lig_mi(lig_adi),
+                "Ev": ev_takim,
+                "Dep": dep_takim,
+                "Mac_Adi": f"{ev_takim} - {dep_takim}",
+                "Oran_1": o1,
+                "Oran_X": ox,
+                "Oran_2": o2,
+                "Oran_Ust25": ou25,
+                "Nesine_Marketler": marketler,
+            })
 
-        maclar.append({
-            "Kod": kod,
-            "Iddaa_ID": iddaa_id,
-            "Mac_Zamani": dt_tr,
-            "Tarih": tarih_str,
-            "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
-            "Saat": dt_tr.strftime("%H:%M"),
-            "Lig": lig_adi,
-            "Bes_Buyuk_TR": _ana_lig_mi(lig_adi),
-            "Ev": ev_takim,
-            "Dep": dep_takim,
-            "Mac_Adi": f"{ev_takim} - {dep_takim}",
-            "Oran_1": o1,
-            "Oran_X": ox,
-            "Oran_2": o2,
-            "Oran_Ust25": ou25,
-            "Nesine_Marketler": marketler,
-            "mackolik_id": m_id,
-            "mackolik_ev_id": m_ev_id,
-            "mackolik_dep_id": m_dep_id,
-        })
+    if not maclar:
+        for ev in _nesine_yedek_cek():
+            if not isinstance(ev, dict):
+                continue
+            if str(ev.get("TYPE") or ev.get("GT") or "1").strip() != "1":
+                continue
+            ts = ev.get("ESD") or ev.get("TS")
+            if ts is None:
+                continue
+            try:
+                val = float(ts)
+                if val > 1e12:
+                    val /= 1000.0
+                dt_tr = datetime.fromtimestamp(val, tz=timezone.utc).astimezone(TR_TZ).replace(tzinfo=None)
+            except Exception:
+                continue
+            if dt_tr < simdi or dt_tr >= bitis_tr:
+                continue
+            ev_takim = str(ev.get("HN") or "").strip()
+            dep_takim = str(ev.get("AN") or "").strip()
+            if not ev_takim or not dep_takim:
+                continue
+            lig_adi = str(ev.get("LN") or ev.get("LC") or "Genel").strip()
+            kod = str(ev.get("C") or ev.get("CODE") or "")
+            o1, ox, o2, ou25, marketler = _nesine_marketleri_coz(ev.get("MA") or [])
+            maclar.append({
+                "Kod": kod,
+                "Iddaa_ID": "",
+                "Mac_Zamani": dt_tr,
+                "Tarih": dt_tr.strftime("%d.%m.%Y"),
+                "Gun_Adi": GUN_ISIMLERI[dt_tr.weekday()],
+                "Saat": dt_tr.strftime("%H:%M"),
+                "Lig": lig_adi,
+                "Bes_Buyuk_TR": _ana_lig_mi(lig_adi),
+                "Ev": ev_takim,
+                "Dep": dep_takim,
+                "Mac_Adi": f"{ev_takim} - {dep_takim}",
+                "Oran_1": o1,
+                "Oran_X": ox,
+                "Oran_2": o2,
+                "Oran_Ust25": ou25,
+                "Nesine_Marketler": marketler,
+            })
 
     if not maclar:
         return pd.DataFrame(columns=KOLONLAR)
@@ -457,3 +471,6 @@ def nesine_bulten_getir():
     df = pd.DataFrame(maclar)
     df = df.drop_duplicates(subset=["Tarih", "Ev", "Dep"]).sort_values("Mac_Zamani", ascending=True).reset_index(drop=True)
     return df
+
+
+nesine_bulten_getir = iddaa_bulten_getir
