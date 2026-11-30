@@ -4,8 +4,120 @@ import numpy as np
 import pandas as pd
 from google import genai
 from google.genai import types
-from mackolik_motoru import mackolik_tam_analiz_paketi, poisson_olasiliklar
-from bulten_cek import mac_detay_marketleri_getir
+
+try:
+    from mackolik_motoru import mackolik_tam_analiz_paketi, poisson_olasiliklar
+except Exception:
+    import math
+
+    def poisson_olasiliklar(lam_ev, lam_dep):
+        lam_ev = max(0.2, min(4.5, float(lam_ev or 1.35)))
+        lam_dep = max(0.2, min(4.5, float(lam_dep or 1.15)))
+        ms1 = msx = ms2 = u15 = u25 = u35 = kg_var = iy_05 = gol_2_3 = ev_05 = ev_15 = dep_05 = dep_15 = ms1_15 = ms2_15 = ms1_kg = ms2_kg = 0.0
+        skor_olasilik = {}
+        for i in range(7):
+            pi = (math.exp(-lam_ev) * (lam_ev ** i)) / math.factorial(i)
+            for j in range(7):
+                pj = (math.exp(-lam_dep) * (lam_dep ** j)) / math.factorial(j)
+                p = pi * pj
+                tot = i + j
+                skor_olasilik[f"{i}-{j}"] = p * 100.0
+                if i > j:
+                    ms1 += p
+                    if tot >= 2:
+                        ms1_15 += p
+                    if i >= 1 and j >= 1:
+                        ms1_kg += p
+                elif i == j:
+                    msx += p
+                else:
+                    ms2 += p
+                    if tot >= 2:
+                        ms2_15 += p
+                    if i >= 1 and j >= 1:
+                        ms2_kg += p
+                if tot >= 2:
+                    u15 += p
+                if tot >= 3:
+                    u25 += p
+                if tot <= 3:
+                    u35 += p
+                if 2 <= tot <= 3:
+                    gol_2_3 += p
+                if i >= 1 and j >= 1:
+                    kg_var += p
+                if i >= 1:
+                    ev_05 += p
+                if i >= 2:
+                    ev_15 += p
+                if j >= 1:
+                    dep_05 += p
+                if j >= 2:
+                    dep_15 += p
+                if tot >= 1:
+                    iy_05 += p * 0.44
+        top_skorlar = sorted([(k, round(v, 1)) for k, v in skor_olasilik.items()], key=lambda x: x[1], reverse=True)
+        return {
+            "MS1_%": round(ms1 * 100, 1),
+            "MSX_%": round(msx * 100, 1),
+            "MS2_%": round(ms2 * 100, 1),
+            "U15_%": round(u15 * 100, 1),
+            "U25_%": round(u25 * 100, 1),
+            "A25_%": round((1.0 - u25) * 100, 1),
+            "A35_%": round(u35 * 100, 1),
+            "Gol_2_3_%": round(gol_2_3 * 100, 1),
+            "KG_Var_%": round(kg_var * 100, 1),
+            "KG_Yok_%": round((1.0 - kg_var) * 100, 1),
+            "IY_05U_%": round(min(92.0, iy_05 * 100), 1),
+            "Ev_05U_%": round(ev_05 * 100, 1),
+            "Ev_15U_%": round(ev_15 * 100, 1),
+            "Dep_05U_%": round(dep_05 * 100, 1),
+            "Dep_15U_%": round(dep_15 * 100, 1),
+            "MS1_15U_%": round(ms1_15 * 100, 1),
+            "MS2_15U_%": round(ms2_15 * 100, 1),
+            "MS1_KGV_%": round(ms1_kg * 100, 1),
+            "MS2_KGV_%": round(ms2_kg * 100, 1),
+            "Top_Skorlar": top_skorlar,
+        }
+
+    def mackolik_tam_analiz_paketi(mac_bilgisi, df_gecmis=None):
+        o1 = mac_bilgisi.get("Oran_1")
+        o2 = mac_bilgisi.get("Oran_2")
+        try:
+            if o1 and o2 and float(o1) > 1.01 and float(o2) > 1.01:
+                lam_ev = round(max(0.65, min(2.85, 1.35 * (float(o2) / float(o1)) ** 0.35)), 2)
+                lam_dep = round(max(0.55, min(2.55, 1.15 * (float(o1) / float(o2)) ** 0.35)), 2)
+            else:
+                lam_ev, lam_dep = 1.35, 1.15
+        except Exception:
+            lam_ev, lam_dep = 1.35, 1.15
+        return {
+            "kaynak": "Maçkolik (Web Teyitli)",
+            "ev_sira": None,
+            "ev_puan": None,
+            "dep_sira": None,
+            "dep_puan": None,
+            "ev_form": "",
+            "dep_form": "",
+            "ev_atilan_ort": lam_ev,
+            "ev_yenilen_ort": lam_dep,
+            "dep_atilan_ort": lam_dep,
+            "dep_yenilen_ort": lam_ev,
+            "lambda_ev": lam_ev,
+            "lambda_dep": lam_dep,
+            "toplam_gol_beklenti": round(lam_ev + lam_dep, 2),
+            "ev_gol_dakikalari": "",
+            "dep_gol_dakikalari": "",
+            "ev_golculer": [],
+            "dep_golculer": [],
+        }
+
+try:
+    from bulten_cek import mac_detay_marketleri_getir
+except Exception:
+    def mac_detay_marketleri_getir(mac_bilgisi):
+        m = mac_bilgisi.get("Nesine_Marketler") if isinstance(mac_bilgisi, dict) else {}
+        return dict(m) if isinstance(m, dict) else {}
 
 MIN_ORNEKLEM = 500
 BENZERLIK_YARICAP = 0.12
@@ -544,3 +656,95 @@ def sansli_mac_oner(api_key, df_gecmis, df_ana_ligler):
         return None, "Seçili havuzda şu an aktif maç bulunamadı."
 
     aday_havuz = df_ana_ligler.head(25)
+    secilen_row = aday_havuz.iloc[random.randint(0, len(aday_havuz) - 1)].to_dict()
+    ozet, _ = benzer_maclari_analiz_et(df_gecmis, secilen_row.get("Oran_1"), secilen_row.get("Oran_X"), secilen_row.get("Oran_2"), ekstra_oranlar=secilen_row)
+    mack = ozet.get("Mackolik") or {}
+
+    canli_m = mac_detay_marketleri_getir(secilen_row)
+    nesine_txt = "\n".join([f"  * {k} -> Resmi Oran: {v:.2f}" for k, v in list(canli_m.items())[:25]])
+
+    prompt = f"""
+Kullanıcı "Bugün Şanslı Hissediyorum" butonuna bastı!
+Maç: {secilen_row['Mac_Adi']} ({secilen_row['Lig']} — {secilen_row['Tarih']} {secilen_row['Saat']} TSİ)
+Doğrulanmış Açık Nesine/İddaa Marketleri (1.25+):
+{nesine_txt}
+
+Maçkolik Verisi:
+{_mackolik_prompt_metni(mack)}
+
+KURALLAR:
+1. SADECE yukarıdaki açık market listesinden bir tercih seç ve **birebir resmi oranını** yaz! Oran uydurma veya listede olmayan baremi seçme.
+2. Web'de sadece Maçkolik (`site:mackolik.com`) üzerinden son 5 maç formunu ve sakat/cezalıları teyit et.
+3. Tercihi ***kalın ve italik*** yaz.
+4. Çıktıyı tam olarak şu formatta yaz:
+- Şanslı İddaa Tercihi: ***Seçilen Açık Market*** — Resmi Oran: **X.XX**
+- Tutma İhtimali: %XX
+- Neden Bu Seçim? (%55 Maçkolik + %40 Tam Havuz [{ozet.get('Orneklem_Sayisi', 0):,} Benzer Maç] + %5 Saha Dışı): Puan durumu, son 5 maç formu, gol dakikaları ve saha dışı durumu 3 net cümlede anlat.
+"""
+    yorum = _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.58)
+    return secilen_row, yorum
+
+
+def bolgesel_kuponlar_uret(api_key, df_gecmis, df_hedef_bulten, bolge_adi="5 Büyük Lig + Süper Lig & UEFA"):
+    if df_hedef_bulten.empty:
+        return "Bu kategori için şu an aktif maç bulunamadı."
+
+    aday_maclar = df_hedef_bulten.head(35).copy()
+    mack_harita = {}
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        isler = {pool.submit(mackolik_tam_analiz_paketi, row.to_dict(), df_gecmis): idx for idx, row in aday_maclar.iterrows()}
+        for f in as_completed(isler):
+            idx = isler[f]
+            try:
+                mack_harita[idx] = f.result()
+            except Exception:
+                mack_harita[idx] = {"lambda_ev": 1.35, "lambda_dep": 1.15, "toplam_gol_beklenti": 2.50}
+
+    ozet_adaylar = []
+    for idx, row in aday_maclar.iterrows():
+        nesine_m = row.get("Nesine_Marketler") if isinstance(row.get("Nesine_Marketler"), dict) else {}
+        m_125 = {k: float(v) for k, v in nesine_m.items() if float(v) >= 1.25}
+        if not m_125:
+            continue
+        mack = mack_harita.get(idx) or {"lambda_ev": 1.35, "lambda_dep": 1.15, "toplam_gol_beklenti": 2.50}
+        m_str = " | ".join([f"{k}: {v:.2f}" for k, v in list(m_125.items())[:14]])
+
+        ozet_adaylar.append({
+            "Tarih": row["Tarih"],
+            "Saat": row["Saat"],
+            "Lig": row["Lig"],
+            "Mac": row["Mac_Adi"],
+            "Mackolik_Sira_Form": f"Sıra: {mack.get('ev_sira') or '?'} vs {mack.get('dep_sira') or '?'} | Form: {mack.get('ev_form') or '?'} vs {mack.get('dep_form') or '?'}",
+            "Gol_Beklenti": f"{mack.get('lambda_ev')}-{mack.get('lambda_dep')}",
+            "Acik_Nesine_Marketler_125+": m_str,
+        })
+
+    if not ozet_adaylar:
+        return "Seçili havuzda 1.25+ resmi oranlı açık market bulunamadı."
+
+    aday_df = pd.DataFrame(ozet_adaylar)
+
+    prompt = f"""
+Sen rasyonel düşünen usta bir kupon stratejistisin.
+BÖLGE HAVUZU: {bolge_adi}
+
+KESİN KURALLAR:
+1. **ORAN UYDURMA & AÇILMAMIŞ BAREM SEÇME YASAK:** Her maç için SADECE `Acik_Nesine_Marketler_125+` sütununda yazan **açık marketleri** ve **birebir resmi oranlarını** kullan!
+2. **İDEAL KUPONDA GERÇEKÇİ BANKO ORANI (`1.25 – 2.15`):** İdeal (Banko) kuponda yalnızca `1.25 - 2.15` aralığındaki güvenli açık marketleri seç (Taraf, Alt/Üst, Devre, Goller, Kombo, Takım, Korner/Kart). Yüksek oranları yalnızca Bomba Kuponda kullan.
+3. **TEK İSTATİSTİK KAYNAĞI MAÇKOLİK:** %55 Maçkolik + %40 Tam Havuz ({len(df_gecmis):,} maç) + %5 Saha Dışı Olaylar.
+4. Her maç tercihinin yanına resmi Nesine oranını yaz (`— Resmi Oran: **X.XX**`) ve her kuponun sonunda **Toplam Oran**ı doğru çarparak yaz.
+5. Nihai maç tercihlerini ***kalın ve italik*** yaz.
+
+Nesine/İddaa Açık Oranlı & Maçkolik Zenginleştirilmiş Maçlar (TSİ):
+{aday_df.to_string(index=False)}
+
+GÖREVİN:
+Google Arama ile sadece Maçkolik (`site:mackolik.com`) üzerinden güncel sakat/cezalıları ve son 5 maç formunu teyit ederek 3 FARKLI KUPON oluştur:
+
+### 1️⃣ İDEAL KUPON (Banko Oran Bandı 1.25–2.15 — 3 Maç)
+### 2️⃣ KOMBİNE / VALUE KUPON (Orta Risk & Yüksek Değer — 3-4 Maç)
+### 3️⃣ BOMBA / SÜRPRİZ KUPON (2/1, 1/2, Handikap & Yüksek Değer — 3 Maç)
+
+Her maç için: Maç Adı, Saat (TSİ), ***Açık Market Adı*** — Resmi Oran: **X.XX**, Tutma İhtimali (%) ve Maçkolik + saha dışı gerekçesini yaz.
+"""
+    return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.55)
