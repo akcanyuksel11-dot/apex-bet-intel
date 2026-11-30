@@ -233,9 +233,6 @@ with st.sidebar:
         st.session_state["giris_yapildi"] = False
         st.rerun()
 
-# ==============================================================================
-# 1. HAFTALIK MAÇ PROGRAMI
-# ==============================================================================
 if sayfa == MENULER[0]:
     u1, u2 = st.columns([2.4, 1.3])
     u1.title("🏠 Haftalık Maç Programı & 2/1-1/2 Radarı")
@@ -355,12 +352,9 @@ if sayfa == MENULER[0]:
                                 st.rerun()
                         st.divider()
 
-# ==============================================================================
-# 2. BANKOLARIM (GERÇEKÇİ BANKO ORAN BANDI: 1.25 - 2.15 & TAM HAVUZ TARAMASI)
-# ==============================================================================
 elif sayfa == MENULER[1]:
     st.title("🔥 Bankolarım — Doğrulanmış Ana Tercihler (1.25 – 2.15)")
-    st.caption(f"Kaynak: **Maçkolik (%55) + Tüm {len(df_gecmis):,} Maçlık Havuz (%40) + Saha Dışı (%5)** · Banko oran bandı: **1.25 – 2.15** (asla 3-4 oranlı sürpriz yazılmaz).")
+    st.caption(f"Kaynak: **Maçkolik (%55) + Tüm {len(df_gecmis):,} Maçlık Havuz (%40) + Saha Dışı (%5)** · Banko oran bandı: **1.25 – 2.15**.")
 
     if df_aktif.empty:
         st.warning("Aktif maç bulunamadı.")
@@ -406,9 +400,6 @@ elif sayfa == MENULER[1]:
                             st.session_state["hedef_sayfa_gecis"] = MENULER[2]
                             st.rerun()
 
-# ==============================================================================
-# 3. MAÇ ANALİZ ODASI (TAM HAVUZ TARAMASI + TUTARLI BANKO & SKORLAR)
-# ==============================================================================
 elif sayfa == MENULER[2]:
     ust_geri, ust_baslik = st.columns([1.2, 4.5])
     with ust_geri:
@@ -560,9 +551,6 @@ elif sayfa == MENULER[2]:
         with st.expander(f"📊 Tam Havuz ({toplam_h:,} Maç) Taranarak Bulunan En Benzer {len(benzer_tablo):,} Maçın Tamamı (%40 Bileşen)"):
             st.dataframe(benzer_tablo, use_container_width=True, hide_index=True, height=440)
 
-# ==============================================================================
-# 4. GÜNÜN KUPONLARI
-# ==============================================================================
 elif sayfa == MENULER[3]:
     st.title("🏆 Günün Kupon Merkezi")
     if df_aktif.empty:

@@ -7,8 +7,6 @@ from google.genai import types
 from mackolik_motoru import mackolik_tam_analiz_paketi, poisson_olasiliklar
 from bulten_cek import mac_detay_marketleri_getir
 
-# Hicbir ust sinir yok: 241.357+ maclik tum veritabani taranir;
-# benzerlik yaricapi (dist <= 0.12) icindeki TUM maclar (en az 500 mac) analiz edilir.
 MIN_ORNEKLEM = 500
 BENZERLIK_YARICAP = 0.12
 
@@ -18,10 +16,6 @@ def veritabani_yukle(dosya_yolu="mac_veritabani.parquet"):
 
 
 def _en_benzer_indeksleri_bul(dist_arr):
-    """
-    Tum veritabanini tarar; oran benzerlik yaricapina (dist <= 0.12) giren
-    NE KADAR MAC VARSA TAMAMINI (ust sinirsiz) secerek maksimum performansla kullanir.
-    """
     yakin_idx = np.where(dist_arr <= BENZERLIK_YARICAP)[0]
     if len(yakin_idx) >= MIN_ORNEKLEM:
         return yakin_idx[np.argsort(dist_arr[yakin_idx])]
@@ -69,9 +63,6 @@ def takim_gecmisi_ve_oran_tahmini(df_gecmis, ev, dep, o1=None, ox=None, o2=None,
 
 
 def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
-    """
-    %55 Mackolik Canli Veri + %40 Tam Tarihsel Havuz (Kisitlamasiz Tum Benzer Maclar) + %5 Saha Disi Nabiz
-    """
     ekstra_oranlar = ekstra_oranlar or {}
     ev = ekstra_oranlar.get("Ev", "")
     dep = ekstra_oranlar.get("Dep", "")
@@ -161,12 +152,6 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
 
 
 def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=72.0):
-    """
-    ADI USTUNDE BANKO:
-    - Sadece 1.25 ile 2.15 araligindaki gercekci banko oranlarini secer (asla 3-4 oran vermez!).
-    - Tum havuzu (241.357+ mac) kisitlamasiz tarayarak en benzer maclarin tamamini kullanir.
-    - Taraf, Alt/Ust, Devre, Goller, Kombo, Takim ve Korner/Kart sekmelerini dengeli dagitir.
-    """
     if df_hedef_bulten.empty:
         return pd.DataFrame()
 
@@ -254,7 +239,6 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=72.0):
             "Çifte Şans 0-2": (b(pois["MSX_%"] + pois["MS2_%"], float((ms_sub != "H").mean() * 100)), "Taraf", -5.5),
         }
 
-        # Korner/Kart verisi varsa acik korner marketlerini de hesapla
         if len(korn_gecerli) >= 100:
             p_k85 = float((korn_gecerli >= 9).mean() * 100)
             p_k95 = float((korn_gecerli >= 10).mean() * 100)
@@ -272,7 +256,6 @@ def gunun_bankolarini_tara(df_gecmis, df_hedef_bulten, min_yuzde=72.0):
                 continue
 
             oran_val = float(gercek_oran)
-            # BANKO ORAN BANDI: Sadece 1.25 - 2.15 arasi! (Asla 3-4 oran banko verilmez)
             if oran_val < 1.25 or oran_val > 2.15:
                 continue
             if market_adi == "2.5 Gol Alt" and gol_beklenti >= 2.25:
@@ -425,4 +408,139 @@ def _mackolik_prompt_metni(mack):
     )
     if mack.get("ev_gol_dakikalari") or mack.get("dep_gol_dakikalari"):
         satirlar.append(
-            f"- Maçkolik Gol Dakikaları: Ev: {mack.get('ev_gol_dakikalari') or 'Maçkolik sayfasından doğrula'} | Dep: {mack.get('dep_
+            f"- Maçkolik Gol Dakikaları: Ev: {mack.get('ev_gol_dakikalari') or 'Maçkolik sayfasından doğrula'} | Dep: {mack.get('dep_gol_dakikalari') or 'Maçkolik sayfasından doğrula'}"
+        )
+    if mack.get("ev_golculer") or mack.get("dep_golculer"):
+        satirlar.append(
+            f"- Maçkolik Golcü Oyuncular: Ev: {', '.join(mack.get('ev_golculer') or ['-'])} | Dep: {', '.join(mack.get('dep_golculer') or ['-'])}"
+        )
+    return "\n".join(satirlar)
+
+
+def gemini_mac_analizi(api_key, mac_bilgisi, istatistikler, gorsel_baytlari=None, kullanici_notu=""):
+    ev = mac_bilgisi.get("Ev", "")
+    dep = mac_bilgisi.get("Dep", "")
+    tarih = mac_bilgisi.get("Tarih", "")
+    saat = mac_bilgisi.get("Saat", "")
+    lig = mac_bilgisi.get("Lig", "")
+    mack = istatistikler.get("Mackolik") or {}
+    orneklem = istatistikler.get("Orneklem_Sayisi", 0)
+    toplam_havuz = istatistikler.get("Toplam_Havuz", 241357)
+
+    canli_marketler = mac_detay_marketleri_getir(mac_bilgisi)
+    if not canli_marketler and isinstance(mac_bilgisi.get("Nesine_Marketler"), dict):
+        canli_marketler = {k: float(v) for k, v in mac_bilgisi["Nesine_Marketler"].items() if float(v) >= 1.25}
+
+    acik_market_satirlari = (
+        "\n".join([f"  * {k} -> Resmi Oran: {v:.2f}" for k, v in sorted(canli_marketler.items(), key=lambda x: x[1])])
+        if canli_marketler
+        else "  * (Ek alt market listesi kısıtlı; yüklenen görseldeki veya Nesine/İddaa resmi oranlarını kullan.)"
+    )
+
+    gorsel_talimat = (
+        "KULLANICI BU MAÇA AİT NESİNE / İDDAA EKRAN GÖRÜNTÜLERİNİ YÜKLEDİ! Görsellerdeki açık marketleri ve birebir oranlarını (>= 1.25) öncelikli kullan."
+        if gorsel_baytlari
+        else "Yalnızca aşağıdaki DOĞRULANMIŞ AÇIK NESİNE / İDDAA MARKETLERİ listesindeki seçenekleri ve birebir resmi oranlarını kullan."
+    )
+
+    prompt = f"""
+Sen elit bir futbol analisti ve veri bilimcisisin.
+
+### 1. BANKO & SKOR TUTARLILIK KİLİDİ (EN KRİTİK KURAL — İHLAL ETME!):
+- **ADI ÜSTÜNDE BANKO (ORAN ARALIĞI `1.25 – 2.15`):** Banko bölümündeki 1. ve 2. tercih ana/güvenli tercihlerdir; oranları **mutlaka `1.25` ile `2.15` arasında** olmalıdır! Asla `3.00` veya `4.00` oranlı bir tercihi banko diye yazma (yüksek oranlar sadece *Taktik Sürpriz* bölümüne yazılır).
+- **1. BANKO İLE 2. BANKO BİRİBİRİYLE BAĞLANTILI & AYNI MAÇ HİKAYESİNDE OLMALI:**
+  * 1. Banko ve 2. Banko asla çelişemez! (Örneğin 1. Banko ***MS 1*** iken 2. Banko ***MS 2*** veya ***Çifte Şans 0-2*** OLAMAZ! 1. Banko ***MS 1*** ise 2. Banko ***Ev Sahibi 1.5 Üst***, ***MS 1 ve 1.5 Üst***, ***İY 1***, ***1.5 Gol Üst*** veya ***Ev Sahibi Korner Üst*** gibi 1. Bankoyu destekleyen tamamlayıcı bir tercih olmalıdır!)
+  * 1. Banko her zaman daha yüksek ihtimalli ana tercih, 2. Banko ise onu destekleyen ikinci tercihtir (`1. Banko % > 2. Banko %`).
+- **SKOR TAHMİNLERİ BANKO TERCİHLERLE %100 UYUMLU OLMALI:**
+  * Bankoda ***2.5 Gol Alt*** önerdiysen skor tahminlerine ***2-2, 2-1, 3-1*** YAZAMAZSIN; yalnızca `1-0, 0-0, 2-0, 1-1, 0-1, 0-2` gibi 2.5 Alt gelen skorlar yazabilirsin!
+  * Bankoda ***MS 1*** önerdiysen 2 skor da ev sahibi galibiyeti (`2-0`, `2-1`, `1-0`, `3-1` gibi) olmak zorundadır!
+  * Bankoda ***KG Var*** önerdiysen 2 skorda da iki takımın da gol attığı (`1-1`, `2-1`, `1-2`, `2-2` gibi) skorlar olmak zorundadır!
+- **NESİNE'NİN 10 ANA SEKMESİNİ KULLAN:** Sadece düz MS 1/2 veya 2.5 Alt/Üst ile sınırlı kalma; maçın yapısına göre **Taraf, Alt/Üst, Devre, Oyuncu, Goller, Kombo, Takım, Özel, Skor, Korner/Kart** sekmelerindeki açık marketlerden en rasyonel olanı seç.
+
+### 2. TEK İSTATİSTİK KAYNAĞI MAÇKOLİK & GERÇEK ORAN KURALI:
+- İstatistikleri, puan durumunu, son 5 maç formunu, gol dakikalarını ve golcüleri **YALNIZCA MAÇKOLİK (`site:mackolik.com`)** üzerinden çek.
+- **ASLA ORAN UYDURMA!** Listedeki marketin yanında ne yazıyorsa **birebir o oranı** yaz; açılmamış baremi asla önerme!
+- {gorsel_talimat}
+
+### 3. ANALİZ AĞIRLIK SİSTEMİ:
+- **%55 AĞIRLIK — MAÇKOLİK GÜNCEL FUTBOL, PUAN DURUMU, FORM & GOL DAKİKALARI.**
+- **%40 AĞIRLIK — TAM TARİHSEL VERİTABANI ({toplam_havuz:,} MAÇ TARANARAK BULUNAN EN BENZER {orneklem:,} MAÇ).**
+- **%5 AĞIRLIK — SAHA DIŞI OLAYLAR & SOSYAL MEDYA NABZI (DİNAMİK ŞİDDET).**
+- Nihai tercihleri ***kalın ve italik*** (`***Tercih***`) yaz.
+
+### MAÇ BİLGİLERİ
+- Karşılaşma: {ev} vs {dep} | Lig: {lig} | Tarih/Saat (TSİ): {tarih} {saat}
+- Nesine/İddaa 1/0/2: MS 1: {istatistikler.get('Nesine_Oran_1')} | MS 0: {istatistikler.get('Nesine_Oran_X')} | MS 2: {istatistikler.get('Nesine_Oran_2')}
+- Kullanıcı Özel Notu: {kullanici_notu if kullanici_notu else "Yok"}
+
+### DOĞRULANMIŞ AÇIK NESİNE / İDDAA MARKETLERİ VE RESMİ ORANLARI (1.25+):
+{acik_market_satirlari}
+
+### %55 BİLEŞEN: MAÇKOLİK CANLI VERİLERİ
+{_mackolik_prompt_metni(mack)}
+
+### %40 BİLEŞEN: TAM HAVUZ TARAMASI ({toplam_havuz:,} MAÇTAN EN BENZER {orneklem:,} MAÇ)
+- MS Dağılımı: MS 1 %{istatistikler['MS']['Gercek_1_%']} | MS X %{istatistikler['MS']['Gercek_X_%']} | MS 2 %{istatistikler['MS']['Gercek_2_%']}
+- Gol & KG: Beklenti {istatistikler['Gol']['Ort_Toplam_Gol']} gol | 1.5 Üst %{istatistikler['Gol']['MS_15_Ust_%']} | 2.5 Üst %{istatistikler['Gol']['MS_25_Ust_%']} | 2.5 Alt %{istatistikler['Gol']['MS_25_Alt_%']} | Gol 2-3 %{istatistikler['Gol']['Gol_2_3_%']} | KG Var %{istatistikler['KG']['KG_Var_%']}
+
+### GOOGLE ARAMA İLE SADECE MAÇKOLİK TEYİDİ (ZORUNLU!)
+Web'de şu aramaları yap:
+1. `"{ev}" "{dep}" site:mackolik.com`
+2. `"{ev}" puan durumu son maçlar site:mackolik.com` ve `"{dep}" puan durumu son maçlar site:mackolik.com`
+3. `"{ev}" "{dep}" {tarih} sakat cezalı son dakika`
+
+### ÇIKTI FORMATI (TAM OLARAK BU 10 BAŞLIĞI KULLAN)
+
+### 📖 MAÇ HİKAYESİ & DETAYLI GEREKÇELENDİRME
+- **Maçkolik Canlı Karnesi (%55 Etki):** İki takımın Maçkolik puan durumundaki yerini, puanını, son 5 maçını, genel formunu, gol ortalamalarını ve yakın zamanlarda hangi dakikalarda gol attıklarını/yediklerini net rakamlarla anlat.
+- **Tam Havuz Taraması — En Benzer {orneklem:,} Maç (%40 Etki):** {toplam_havuz:,} maçlık tüm arşiv taranarak bulunan en benzer {orneklem:,} maçın verdiği sinyali açıkla.
+- **Saha Dışı Olaylar & Sosyal Medya Nabzı (%5 Etki — Olay Şiddeti):** Sakat/cezalıları, varsa saha dışı gelişmeleri ve taraftar beklentisini olayın etki derecesiyle birlikte yorumla.
+
+### 🛡️ BANKO TERCİHLER
+- 1. Banko (Ana Güvenli Tercih | Oran 1.25–2.15): ***Açık Market Adı*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+- 2. Banko (1. Banko İle Uyumlu Tamamlayıcı Tercih | Oran 1.25–2.15): ***Açık Market Adı*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+*(1. Banko ve 2. Banko aynı maç senaryosunu desteklemeli, asla çelişmemeli ve oranları 1.25–2.15 bandında olmalıdır.)*
+Bu iki seçimin birbirini nasıl desteklediğini 2 net cümleyle özetle.
+
+### 💣 BEKLENEN TAKTİK SÜRPRİZ
+Sürpriz Senaryo: ***Açık Marketlerden Yüksek Oranlı Taktik Sürpriz*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+Maçın kırılma anında bu sürprizin sahada nasıl gerçekleşeceğini anlat.
+
+### 🎯 BEKLENEN EN YÜKSEK İHTİMALLİ 2 SKOR
+- 1. En Olası Skor: ***X - Y*** (İhtimal: %XX)
+- 2. En Olası Skor: ***A - B*** (İhtimal: %XX)
+*(Bu 2 skor yukarıdaki 1. ve 2. Banko tercihlerini matematiksel olarak tutturmak zorundadır!)*
+Bu 2 skorun banko tercihlerle tam uyumunu 1 cümleyle açıkla.
+
+### 🏆 TARAF & HANDİKAP YORUMU
+Nihai Tercih: ***Açık Marketlerden Taraf / Handikap Tercihi (>= 1.25)*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+Taraf dengesi üzerine doğal yorum.
+
+### ⚽ ALT/ÜST, GOLLER, TAKIM & KOMBO YORUMU
+Nihai Tercih: ***Açık Marketlerden Alt/Üst / Takım Gol / Kombo Tercihi (>= 1.25)*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+İki takımın gol ortalamaları ve gol dakikaları üzerinden yorum.
+
+### ⏱️ DEVRE (İY / 2Y) & İY/MS YORUMU
+Nihai Tercih: ***Açık Marketlerden Devre Tercihi (>= 1.25)*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+Takımların ilk yarı ve ikinci yarı gol dakikaları üzerine yorum.
+
+### 🤝 KARŞILIKLI GOL & ÖZEL MARKET YORUMU
+Nihai Tercih: ***Açık Marketlerden KG / Özel Tercihi (>= 1.25)*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+Karşılıklı gol ve özel senaryo üzerine yorum.
+
+### 🚩 KORNER / KART & OYUN BASKISI YORUMU
+Nihai Tercih: ***Açık Marketlerden Korner / Kart / Baskı Tercihi (>= 1.25)*** — Resmi Oran: **X.XX** (İhtimal: %XX)
+İki takımın hücum baskısı, korner ve kart eğilimi üzerine kısa yorum.
+
+### 🟨 OYUNCU PERFORMANSI & GOLCÜ YORUMU
+Öne Çıkan Golcü & Oyuncu Bahsi: ***Maçkolik Formda Golcü Oyuncu veya Açık Oyuncu Marketi***
+Formda oyuncuların son haftalardaki skor katkısı üzerine kısa yorum.
+"""
+    return _gemini_calistir(api_key, prompt, web_arama=True, sicaklik=0.52, gorsel_baytlari=gorsel_baytlari)
+
+
+def sansli_mac_oner(api_key, df_gecmis, df_ana_ligler):
+    if df_ana_ligler.empty:
+        return None, "Seçili havuzda şu an aktif maç bulunamadı."
+
+    aday_havuz = df_ana_ligler.head(25)
