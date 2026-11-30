@@ -1,12 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import requests
 import pandas as pd
-
-try:
-    from istatistik_motoru import takim_eslesme_skoru
-except Exception:
-    def takim_eslesme_skoru(a, b):
-        return 1.0 if str(a).lower().strip() == str(b).lower().strip() else 0.0
+from istatistik_motoru import takim_normalize, takim_eslesme_skoru
 
 TR_TZ = timezone(timedelta(hours=3))
 
@@ -21,6 +16,7 @@ GUN_ISIMLERI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumart
 IDDAA_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
     "Origin": "https://www.iddaa.com",
     "Referer": "https://www.iddaa.com/",
 }
@@ -28,6 +24,7 @@ IDDAA_HEADERS = {
 NESINE_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
     "Origin": "https://www.nesine.com",
     "Referer": "https://www.nesine.com/iddaa",
 }
@@ -44,7 +41,32 @@ ANA_LIG_ANAHTARLARI = [
     "şampiyonlar ligi", "avrupa ligi", "konferans ligi", "uefa",
 ]
 
+VARSAYILAN_IDDAA_MT = {
+    1: "Maç Sonucu",
+    2: "Çifte Şans",
+    3: "Handikaplı Maç Sonucu",
+    6: "Karşılıklı Gol",
+    7: "1. Yarı Sonucu",
+    8: "1. Yarı / Maç Sonucu",
+    11: "Toplam Gol Aralığı",
+    12: "Tek/Çift",
+    13: "Maç Sonucu ve Alt/Üst",
+    14: "Alt/Üst",
+    15: "Maç Sonucu ve Karşılıklı Gol",
+    21: "Alt/Üst",
+    22: "1. Yarı Alt/Üst",
+    23: "2. Yarı Alt/Üst",
+    24: "Ev Sahibi Alt/Üst",
+    25: "Deplasman Alt/Üst",
+    71: "1. Yarı Alt/Üst",
+    72: "2. Yarı Alt/Üst",
+    81: "Ev Sahibi Alt/Üst",
+    82: "Deplasman Alt/Üst",
+    101: "Alt/Üst",
+}
+
 _MARKET_TIPLERI_SOZLUK = {}
+_NESINE_CACHE = {"ts": 0.0, "ea": []}
 
 
 def simdi_tr():
@@ -60,8 +82,11 @@ def _ana_lig_mi(lig_adi):
 
 def _iddaa_market_sozlugu_yukle():
     global _MARKET_TIPLERI_SOZLUK
-    if _MARKET_TIPLERI_SOZLUK:
+    if len(_MARKET_TIPLERI_SOZLUK) > len(VARSAYILAN_IDDAA_MT):
         return _MARKET_TIPLERI_SOZLUK
+
+    _MARKET_TIPLERI_SOZLUK.update(VARSAYILAN_IDDAA_MT)
+
     for url in [
         "https://sportsbookv2.iddaa.com/sportsbook/market-types",
         "https://aping.iddaa.com/sportsbook/market-types",
@@ -70,101 +95,154 @@ def _iddaa_market_sozlugu_yukle():
             r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
             if r.status_code == 200:
                 v = r.json()
-                liste = ((v.get("data") or {}).get("marketTypes")) or v.get("marketTypes") or v.get("data") or []
-                if isinstance(liste, list):
-                    for item in liste:
-                        mid = item.get("i") or item.get("id")
+                data_obj = v.get("data") if isinstance(v, dict) else v
+                ham = None
+                if isinstance(data_obj, dict):
+                    ham = data_obj.get("marketTypes") or data_obj
+                elif isinstance(data_obj, list):
+                    ham = data_obj
+                elif isinstance(v, dict):
+                    ham = v.get("marketTypes")
+
+                if isinstance(ham, list):
+                    for item in ham:
+                        if not isinstance(item, dict):
+                            continue
+                        mid = item.get("i") if item.get("i") is not None else item.get("id")
                         mad = item.get("n") or item.get("name")
                         if mid is not None and mad:
                             _MARKET_TIPLERI_SOZLUK[int(mid)] = str(mad).strip()
-                if _MARKET_TIPLERI_SOZLUK:
+                elif isinstance(ham, dict):
+                    for k, item in ham.items():
+                        try:
+                            mid = int(k)
+                        except Exception:
+                            continue
+                        if isinstance(item, dict):
+                            mad = item.get("n") or item.get("name")
+                        else:
+                            mad = str(item)
+                        if mad:
+                            _MARKET_TIPLERI_SOZLUK[mid] = str(mad).strip()
+
+                if len(_MARKET_TIPLERI_SOZLUK) > len(VARSAYILAN_IDDAA_MT):
                     return _MARKET_TIPLERI_SOZLUK
         except Exception:
             continue
     return _MARKET_TIPLERI_SOZLUK
 
 
+def _sov_temizle(sov):
+    s = str(sov or "").strip().replace(",", ".")
+    if not s:
+        return ""
+    try:
+        f = float(s)
+        if f.is_integer():
+            return str(int(f))
+        return f"{f:g}"
+    except Exception:
+        return s
+
+
 def _market_etiket_standartlastir(mtid, mn, sov, n_val):
-    if not mn and mtid is not None:
+    mt_int = None
+    if mtid is not None and str(mtid).strip() != "":
+        try:
+            mt_int = int(mtid)
+        except Exception:
+            mt_int = None
+
+    if not mn and mt_int is not None:
         sozluk = _iddaa_market_sozlugu_yukle()
-        mn = sozluk.get(int(mtid), "")
+        mn = sozluk.get(mt_int, "")
 
     mn_l = str(mn or "").lower().strip()
-    sov_s = str(sov or "").strip().replace(",", ".")
+    sov_s = _sov_temizle(sov)
     n_s = str(n_val or "").strip()
+    n_l = n_s.lower()
 
-    # 1. TARAF: Mac Sonucu
-    if mtid == 1 or mn_l == "maç sonucu":
+    if mt_int == 1 or mn_l == "maç sonucu":
         if n_s == "1":
             return "MS 1"
-        if n_s in ("0", "X"):
+        if n_s in ("0", "X", "x"):
             return "MS 0"
         if n_s == "2":
             return "MS 2"
         return None
 
-    # 2. TARAF: Cifte Sans
-    if mtid == 2 or "çifte şans" in mn_l:
-        if n_s in ("1-0", "1-X", "10", "1X"):
+    if mt_int == 2 or "çifte şans" in mn_l:
+        if n_s in ("1-0", "1-X", "10", "1X", "1x"):
             return "Çifte Şans 1-0"
         if n_s in ("1-2", "12"):
             return "Çifte Şans 1-2"
-        if n_s in ("0-2", "X-2", "02", "X2"):
+        if n_s in ("0-2", "X-2", "02", "X2", "x2"):
             return "Çifte Şans 0-2"
         return None
 
-    # 3. TARAF: Handikapli Mac Sonucu
     if "handikaplı maç sonucu" in mn_l and n_s in ("1", "0", "X", "2"):
         t = "0" if n_s == "X" else n_s
         return f"Handikaplı MS {t} ({sov_s})" if sov_s else f"Handikaplı MS {t}"
 
-    # 4. ALT/UST: Toplam Gol Alt/Ust
-    if "alt/üst" in mn_l and all(x not in mn_l for x in ["1. yarı", "ilk yarı", "2. yarı", "ikinci yarı", "ev", "dep", "takım", "maç sonucu", "korner", "kart"]):
+    if ("alt/üst" in mn_l or "toplam gol alt/üst" in mn_l) and all(
+        x not in mn_l
+        for x in [
+            "1. yarı", "ilk yarı", "2. yarı", "ikinci yarı",
+            "ev", "dep", "takım", "maç sonucu", "korner", "kart",
+        ]
+    ):
         if sov_s in ("1.5", "2.5", "3.5", "4.5"):
-            if n_s == "Alt":
+            if "alt" in n_l:
                 return f"{sov_s} Gol Alt"
-            if n_s == "Üst":
+            if "üst" in n_l:
                 return f"{sov_s} Gol Üst"
         return None
 
-    # 5. GOLLER: Karsilikli Gol
-    if (mtid == 6 or "karşılıklı gol" in mn_l) and all(x not in mn_l for x in ["1. yarı", "2. yarı", "maç sonucu"]):
-        if n_s == "Var":
+    if (mt_int == 6 or "karşılıklı gol" in mn_l) and all(
+        x not in mn_l for x in ["1. yarı", "2. yarı", "maç sonucu"]
+    ):
+        if n_l == "var":
             return "KG Var"
-        if n_s == "Yok":
+        if n_l == "yok":
             return "KG Yok"
         return None
 
-    # 6. GOLLER: Toplam Gol Araligi & Tek/Cift & Ilk Gol
     if "toplam gol aralığı" in mn_l and n_s in ("0-1", "2-3", "4-5", "6+"):
         return f"Toplam Gol {n_s}"
     if "tek/çift" in mn_l or "tek / çift" in mn_l:
-        if n_s in ("Tek", "Çift"):
-            return f"Toplam Gol {n_s}"
+        if n_l == "tek":
+            return "Toplam Gol Tek"
+        if n_l == "çift":
+            return "Toplam Gol Çift"
     if "ilk gol" in mn_l or "1. golü" in mn_l:
         return f"İlk Gol: {n_s}"
 
-    # 7. DEVRE: Ilk Yari / Ikinci Yari Sonucu & Alt/Ust & IY/MS
-    if mtid == 7 or mn_l in ("1. yarı sonucu", "ilk yarı sonucu"):
+    if mt_int == 7 or mn_l in ("1. yarı sonucu", "ilk yarı sonucu"):
         if n_s == "1":
             return "İY 1"
-        if n_s in ("0", "X"):
+        if n_s in ("0", "X", "x"):
             return "İY 0"
         if n_s == "2":
             return "İY 2"
         return None
 
     if ("1. yarı" in mn_l or "ilk yarı" in mn_l) and "alt/üst" in mn_l:
-        if sov_s in ("0.5", "1.5", "2.5") and n_s in ("Alt", "Üst"):
-            return f"İY {sov_s} Gol {n_s}"
+        if sov_s in ("0.5", "1.5", "2.5"):
+            if "alt" in n_l:
+                return f"İY {sov_s} Gol Alt"
+            if "üst" in n_l:
+                return f"İY {sov_s} Gol Üst"
         return None
 
     if ("2. yarı" in mn_l or "ikinci yarı" in mn_l) and "alt/üst" in mn_l:
-        if sov_s in ("0.5", "1.5", "2.5") and n_s in ("Alt", "Üst"):
-            return f"2. Yarı {sov_s} Gol {n_s}"
+        if sov_s in ("0.5", "1.5", "2.5"):
+            if "alt" in n_l:
+                return f"2. Yarı {sov_s} Gol Alt"
+            if "üst" in n_l:
+                return f"2. Yarı {sov_s} Gol Üst"
         return None
 
-    if mtid == 8 or "1. yarı / maç sonucu" in mn_l or "ilk yarı / maç sonucu" in mn_l:
+    if mt_int == 8 or "1. yarı / maç sonucu" in mn_l or "ilk yarı / maç sonucu" in mn_l:
         temiz_iyms = n_s.replace("-", "/").replace("X", "0").replace("x", "0")
         if temiz_iyms in GECERLI_IY_MS:
             return f"İY/MS {temiz_iyms}"
@@ -173,37 +251,47 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
     if "en çok gol olacak yarı" in mn_l or "hangi yarıda daha fazla gol" in mn_l:
         return f"En Çok Gol Yarı: {n_s}"
 
-    # 8. KOMBO: MS + Alt/Ust ve MS + KG
     if "maç sonucu ve" in mn_l and "alt/üst" in mn_l:
-        taraf = "MS 1" if n_s.startswith("1") else ("MS 2" if n_s.startswith("2") else ("MS 0" if n_s.startswith(("0", "X")) else ""))
-        yon = "Üst" if "üst" in n_s.lower() else ("Alt" if "alt" in n_s.lower() else "")
-        barem = sov_s if sov_s in ("1.5", "2.5", "3.5", "4.5") else ("2.5" if "2.5" in n_s else ("1.5" if "1.5" in n_s else ""))
+        taraf = (
+            "MS 1" if n_s.startswith("1")
+            else ("MS 2" if n_s.startswith("2") else ("MS 0" if n_s.startswith(("0", "X")) else ""))
+        )
+        yon = "Üst" if "üst" in n_l else ("Alt" if "alt" in n_l else "")
+        barem = (
+            sov_s if sov_s in ("1.5", "2.5", "3.5", "4.5")
+            else ("2.5" if "2.5" in n_s else ("1.5" if "1.5" in n_s else ""))
+        )
         if taraf and yon and barem:
             return f"{taraf} ve {barem} {yon}"
         return None
 
     if "maç sonucu ve karşılıklı gol" in mn_l:
-        taraf = "MS 1" if n_s.startswith("1") else ("MS 2" if n_s.startswith("2") else ("MS 0" if n_s.startswith(("0", "X")) else ""))
-        kg = "KG Var" if "var" in n_s.lower() else ("KG Yok" if "yok" in n_s.lower() else "")
+        taraf = (
+            "MS 1" if n_s.startswith("1")
+            else ("MS 2" if n_s.startswith("2") else ("MS 0" if n_s.startswith(("0", "X")) else ""))
+        )
+        kg = "KG Var" if "var" in n_l else ("KG Yok" if "yok" in n_l else "")
         if taraf and kg:
             return f"{taraf} ve {kg}"
         return None
 
-    # 9. TAKIM: Ev / Deplasman Takim Alt/Ust & Takim Gol Yemeden Kazanir
     if ("ev sahibi" in mn_l or "1. takım" in mn_l) and "alt/üst" in mn_l and sov_s in ("0.5", "1.5", "2.5"):
-        if n_s in ("Alt", "Üst"):
-            return f"Ev Sahibi {sov_s} {n_s}"
+        if "alt" in n_l:
+            return f"Ev Sahibi {sov_s} Alt"
+        if "üst" in n_l:
+            return f"Ev Sahibi {sov_s} Üst"
         return None
 
     if ("deplasman" in mn_l or "2. takım" in mn_l) and "alt/üst" in mn_l and sov_s in ("0.5", "1.5", "2.5"):
-        if n_s in ("Alt", "Üst"):
-            return f"Deplasman {sov_s} {n_s}"
+        if "alt" in n_l:
+            return f"Deplasman {sov_s} Alt"
+        if "üst" in n_l:
+            return f"Deplasman {sov_s} Üst"
         return None
 
     if "gol yemeden kazanır" in mn_l:
         return f"{mn}: {n_s}"
 
-    # 10. KORNER / KART, OYUNCU, SKOR, OZEL
     if "korner" in mn_l or "kart" in mn_l:
         return f"{mn} ({sov_s}): {n_s}" if sov_s else f"{mn}: {n_s}"
 
@@ -223,13 +311,18 @@ def _iddaa_event_marketleri_coz(iddaa_ev):
     marketler = {}
     o1 = ox = o2 = ou25 = None
     for m in (iddaa_ev.get("m") or []):
-        mtid = m.get("mt") or m.get("mtid")
+        if not isinstance(m, dict):
+            continue
+        mtid = m.get("mt") if m.get("mt") is not None else m.get("mtid")
         mn = str(m.get("n") or m.get("mn") or "").strip()
-        sov = str(m.get("h") or m.get("sov") or "").strip()
+        sov = m.get("h") if m.get("h") is not None else m.get("sov")
         for o in (m.get("o") or []):
+            if not isinstance(o, dict):
+                continue
             n_val = str(o.get("n") or "").strip()
+            ham_oran = o.get("odd") if o.get("odd") is not None else (o.get("o") if o.get("o") is not None else o.get("w"))
             try:
-                oran = round(float(o.get("odd") or o.get("o")), 2)
+                oran = round(float(ham_oran), 2)
             except Exception:
                 continue
             if oran <= 1.01:
@@ -258,7 +351,7 @@ def _nesine_marketleri_coz(ma_listesi):
             continue
         mtid = m.get("MTID")
         mn = str(m.get("MN") or "").strip()
-        sov = str(m.get("SOV") or "").strip()
+        sov = m.get("SOV")
         for oc in (m.get("OCA") or []):
             if not isinstance(oc, dict):
                 continue
@@ -301,9 +394,13 @@ def _iddaa_merkezi_cek():
 
 
 def _nesine_yedek_cek():
-    for metod, url in [
-        ("GET", "https://cdnbulten.nesine.com/api/bulten/getprebultenfull"),
-        ("GET", "https://bulten.nesine.com/api/bulten/getprebultenfull"),
+    simdi_ts = datetime.now().timestamp()
+    if _NESINE_CACHE["ea"] and (simdi_ts - _NESINE_CACHE["ts"] < 600):
+        return _NESINE_CACHE["ea"]
+
+    for url in [
+        "https://cdnbulten.nesine.com/api/bulten/getprebultenfull",
+        "https://bulten.nesine.com/api/bulten/getprebultenfull",
     ]:
         try:
             r = requests.get(url, headers=NESINE_HEADERS, timeout=14)
@@ -311,16 +408,58 @@ def _nesine_yedek_cek():
                 v = r.json()
                 ea = ((v.get("sg") or {}).get("EA")) or (((v.get("d") or {}).get("sg") or {}).get("EA")) or []
                 if ea:
+                    _NESINE_CACHE["ts"] = simdi_ts
+                    _NESINE_CACHE["ea"] = ea
                     return ea
         except Exception:
             continue
     return []
 
 
+def _nesine_event_id_bul(kod="", ev_ad="", dep_ad=""):
+    ea_list = _nesine_yedek_cek()
+    if not ea_list:
+        return "", []
+
+    kod_s = str(kod or "").strip()
+    ev_n = takim_normalize(ev_ad)
+    dep_n = takim_normalize(dep_ad)
+
+    for ev in ea_list:
+        if not isinstance(ev, dict):
+            continue
+        if str(ev.get("TYPE") or ev.get("GT") or "1").strip() != "1":
+            continue
+        c_val = str(ev.get("C") or ev.get("CODE") or "").strip()
+        if kod_s and c_val == kod_s:
+            nes_id = str(ev.get("EV") or ev.get("ID") or c_val).strip()
+            return nes_id, (ev.get("MA") or [])
+
+    if ev_n and dep_n:
+        for ev in ea_list:
+            if not isinstance(ev, dict):
+                continue
+            if str(ev.get("TYPE") or ev.get("GT") or "1").strip() != "1":
+                continue
+            hn = str(ev.get("HN") or "").strip()
+            an = str(ev.get("AN") or "").strip()
+            if takim_eslesme_skoru(ev_n, hn) >= 0.70 and takim_eslesme_skoru(dep_n, an) >= 0.70:
+                nes_id = str(ev.get("EV") or ev.get("ID") or ev.get("C") or "").strip()
+                return nes_id, (ev.get("MA") or [])
+
+    return "", []
+
+
 def mac_detay_marketleri_getir(mac_bilgisi):
+    if not isinstance(mac_bilgisi, dict):
+        return {}
+
+    _iddaa_market_sozlugu_yukle()
     mevcut = dict(mac_bilgisi.get("Nesine_Marketler") or {})
-    iddaa_id = str(mac_bilgisi.get("Iddaa_ID") or mac_bilgisi.get("Kod") or "").strip()
+    iddaa_id = str(mac_bilgisi.get("Iddaa_ID") or "").strip()
     kod = str(mac_bilgisi.get("Kod") or "").strip()
+    ev_ad = str(mac_bilgisi.get("Ev") or "").strip()
+    dep_ad = str(mac_bilgisi.get("Dep") or "").strip()
 
     if iddaa_id:
         for url in [
@@ -339,33 +478,38 @@ def mac_detay_marketleri_getir(mac_bilgisi):
             except Exception:
                 continue
 
-    if kod:
-        for url in [
-            f"https://bulten.nesine.com/api/bulten/geteventdetail?eventId={kod}",
-            f"https://cdnbulten.nesine.com/api/bulten/geteventdetail?eventId={kod}",
-        ]:
-            try:
-                r = requests.get(url, headers=NESINE_HEADERS, timeout=10)
-                if r.status_code == 200:
-                    v = r.json()
-                    ma = (v.get("d") or {}).get("MA") or (v.get("sg") or {}).get("MA") or v.get("MA") or []
-                    if ma:
-                        _, _, _, _, nes_m = _nesine_marketleri_coz(ma)
-                        for k, val in nes_m.items():
-                            if k not in mevcut:
-                                mevcut[k] = val
-                        break
-            except Exception:
-                continue
+    if len(mevcut) < 12:
+        nes_id, pre_ma = _nesine_event_id_bul(kod=kod, ev_ad=ev_ad, dep_ad=dep_ad)
+        if pre_ma:
+            _, _, _, _, pre_m = _nesine_marketleri_coz(pre_ma)
+            for k, val in pre_m.items():
+                if k not in mevcut:
+                    mevcut[k] = val
+
+        hedef_id = nes_id or kod
+        if hedef_id:
+            for url in [
+                f"https://bulten.nesine.com/api/bulten/geteventdetail?eventId={hedef_id}",
+                f"https://cdnbulten.nesine.com/api/bulten/geteventdetail?eventId={hedef_id}",
+            ]:
+                try:
+                    r = requests.get(url, headers=NESINE_HEADERS, timeout=10)
+                    if r.status_code == 200:
+                        v = r.json()
+                        ma = (v.get("d") or {}).get("MA") or (v.get("sg") or {}).get("MA") or v.get("MA") or []
+                        if ma:
+                            _, _, _, _, nes_m = _nesine_marketleri_coz(ma)
+                            for k, val in nes_m.items():
+                                if k not in mevcut:
+                                    mevcut[k] = val
+                            break
+                except Exception:
+                    continue
 
     return {k: round(float(v), 2) for k, v in mevcut.items() if float(v) >= 1.25}
 
 
 def iddaa_bulten_getir():
-    """
-    Birincil Kaynak: Iddaa Merkezi Bahis Sistemi API (10 sekmenin tamami)
-    Ikincil Yedek: Nesine CDN API
-    """
     simdi = simdi_tr()
     bugun_baslangic = simdi.replace(hour=0, minute=0, second=0, microsecond=0)
     bitis_tr = bugun_baslangic + timedelta(days=7)

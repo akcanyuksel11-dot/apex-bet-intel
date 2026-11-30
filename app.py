@@ -122,7 +122,13 @@ def cached_bulten(gun_anahtari):
                     return df_h
         except Exception:
             pass
-    return iddaa_bulten_getir()
+    df_canli = iddaa_bulten_getir()
+    if not df_canli.empty:
+        try:
+            df_canli.to_json(HAZIR_BULTEN_DOSYASI, orient="records", date_format="iso", force_ascii=False)
+        except Exception:
+            pass
+    return df_canli
 
 
 @st.cache_data(ttl=300, show_spinner="ESPN + İç/Dış Saha + Tüm Havuz + Edge analizi yapılıyor...")
@@ -157,6 +163,8 @@ def aktif_maclar(df):
         return pd.DataFrame(columns=KOLONLAR)
     d = df.copy()
     d["Mac_Zamani"] = pd.to_datetime(d["Mac_Zamani"], errors="coerce")
+    if getattr(d["Mac_Zamani"].dt, "tz", None) is not None:
+        d["Mac_Zamani"] = d["Mac_Zamani"].dt.tz_localize(None)
     return d[d["Mac_Zamani"] > simdi_tr()].sort_values("Mac_Zamani").reset_index(drop=True)
 
 
@@ -185,11 +193,22 @@ def bolumleri_ayir(metin):
 
 
 def analiz_calistir(api_key, df_g, mac_b, nereden, not_txt="", gorseller=None):
+    mac_b = dict(mac_b)
     detay_m = mac_detay_marketleri_getir(mac_b)
     if detay_m:
-        mac_b = dict(mac_b)
         mac_b["Nesine_Marketler"] = detay_m
-    ozet, benzer_df = benzer_maclari_analiz_et(df_g, mac_b.get("Oran_1"), mac_b.get("Oran_X"), mac_b.get("Oran_2"), ekstra_oranlar=mac_b)
+        if "MS 1" in detay_m:
+            mac_b["Oran_1"] = detay_m["MS 1"]
+        if "MS 0" in detay_m:
+            mac_b["Oran_X"] = detay_m["MS 0"]
+        if "MS 2" in detay_m:
+            mac_b["Oran_2"] = detay_m["MS 2"]
+        if "2.5 Gol Üst" in detay_m:
+            mac_b["Oran_Ust25"] = detay_m["2.5 Gol Üst"]
+
+    ozet, benzer_df = benzer_maclari_analiz_et(
+        df_g, mac_b.get("Oran_1"), mac_b.get("Oran_X"), mac_b.get("Oran_2"), ekstra_oranlar=mac_b
+    )
     rapor = gemini_mac_analizi(api_key, mac_b, ozet, gorsel_baytlari=gorseller, kullanici_notu=not_txt)
     st.session_state.update({
         "son_ozet": ozet,
@@ -232,6 +251,11 @@ with st.sidebar:
         st.success("Kaydedildi!")
     b_sol, b_sag = st.columns(2)
     if b_sol.button("🔄 Bülten Yenile", use_container_width=True):
+        if os.path.exists(HAZIR_BULTEN_DOSYASI):
+            try:
+                os.remove(HAZIR_BULTEN_DOSYASI)
+            except Exception:
+                pass
         cached_bulten.clear()
         cached_bankolar.clear()
         cached_radar.clear()
@@ -502,14 +526,20 @@ elif sayfa == MENULER[2]:
         b2 = oz.get("Kilitli_Banko_2")
         k_skor = oz.get("Kilitli_Skorlar") or []
 
-        kilit_html = ""
-        if b1 and b2:
-            kilit_html = (
-                f"<div style='background:rgba(0,0,0,0.28);padding:10px;border-radius:10px;margin-bottom:8px;'>"
-                f"🔒 <b>1. Banko:</b> <span style='color:#fde047;font-weight:800;'>{b1['tercih']}</span> — Oran: <b>{b1['oran']:.2f}</b> (%{b1['ihtimal']} | Edge: {b1['edge']:+.1f}%)<br>"
-                f"🔒 <b>2. Banko:</b> <span style='color:#fde047;font-weight:800;'>{b2['tercih']}</span> — Oran: <b>{b2['oran']:.2f}</b> (%{b2['ihtimal']} | Edge: {b2['edge']:+.1f}%)"
-                f"</div>"
+        kilit_satirlar = []
+        if b1:
+            kilit_satirlar.append(
+                f"🔒 <b>1. Banko:</b> <span style='color:#fde047;font-weight:800;'>{b1['tercih']}</span> — Oran: <b>{b1['oran']:.2f}</b> (%{b1['ihtimal']} | Edge: {b1['edge']:+.1f}%)"
             )
+        if b2:
+            kilit_satirlar.append(
+                f"🔒 <b>2. Banko:</b> <span style='color:#fde047;font-weight:800;'>{b2['tercih']}</span> — Oran: <b>{b2['oran']:.2f}</b> (%{b2['ihtimal']} | Edge: {b2['edge']:+.1f}%)"
+            )
+        kilit_html = (
+            f"<div style='background:rgba(0,0,0,0.28);padding:10px;border-radius:10px;margin-bottom:8px;'>{'<br>'.join(kilit_satirlar)}</div>"
+            if kilit_satirlar
+            else ""
+        )
 
         skor_kilit_html = ""
         if len(k_skor) >= 2:
@@ -594,10 +624,12 @@ elif sayfa == MENULER[3]:
                     st.error("API anahtarı gir!")
                 else:
                     with st.spinner("Kuponlar hazırlanıyor..."):
-                        st.session_state["kup_ana"] = bolgesel_kuponlar_uret(api_key, df_gecmis, ana_b, "5 Büyük Lig + Süper Lig & UEFA")
-            if "kup_ana" in st.session_state:
+                        st.session_state[f"kup_ana_{sec_periyot}"] = bolgesel_kuponlar_uret(
+                            api_key, df_gecmis, ana_b, "5 Büyük Lig + Süper Lig & UEFA"
+                        )
+            if f"kup_ana_{sec_periyot}" in st.session_state:
                 with st.container(border=True):
-                    st.markdown(md_temizle(st.session_state["kup_ana"]))
+                    st.markdown(md_temizle(st.session_state[f"kup_ana_{sec_periyot}"]))
 
         with kt2:
             st.info(f"Seçili dönemde tüm bültenden **{len(periyot_df)}** aktif maç bulunuyor.")
@@ -606,7 +638,9 @@ elif sayfa == MENULER[3]:
                     st.error("API anahtarı gir!")
                 else:
                     with st.spinner("Kuponlar hazırlanıyor..."):
-                        st.session_state["kup_dun"] = bolgesel_kuponlar_uret(api_key, df_gecmis, periyot_df, "Tüm Bülten")
-            if "kup_dun" in st.session_state:
+                        st.session_state[f"kup_dun_{sec_periyot}"] = bolgesel_kuponlar_uret(
+                            api_key, df_gecmis, periyot_df, "Tüm Bülten"
+                        )
+            if f"kup_dun_{sec_periyot}" in st.session_state:
                 with st.container(border=True):
-                    st.markdown(md_temizle(st.session_state["kup_dun"]))
+                    st.markdown(md_temizle(st.session_state[f"kup_dun_{sec_periyot}"]))

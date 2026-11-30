@@ -15,24 +15,32 @@ ESPN_HEADERS = {
 
 ESPN_LIG_HARITASI = {
     "türkiye süper lig": "tur.1",
+    "trendyol süper lig": "tur.1",
     "süper lig": "tur.1",
+    "türkiye 1. lig": "tur.2",
     "ingiltere premier": "eng.1",
     "premier lig": "eng.1",
     "premier league": "eng.1",
     "championship": "eng.2",
     "ispanya laliga": "esp.1",
     "la liga": "esp.1",
+    "segunda": "esp.2",
     "italya serie a": "ita.1",
     "serie a": "ita.1",
+    "serie b": "ita.2",
     "almanya bundesliga": "ger.1",
     "bundesliga": "ger.1",
+    "2. bundesliga": "ger.2",
     "fransa ligue 1": "fra.1",
     "ligue 1": "fra.1",
+    "ligue 2": "fra.2",
     "hollanda eredivisie": "ned.1",
     "eredivisie": "ned.1",
     "portekiz": "por.1",
     "belçika": "bel.1",
     "iskoçya": "sco.1",
+    "brezilya": "bra.1",
+    "arjantin": "arg.1",
     "şampiyonlar ligi": "uefa.champions",
     "avrupa ligi": "uefa.europa",
     "konferans ligi": "uefa.europa.conf",
@@ -49,6 +57,7 @@ TAKIM_SOZLUGU = {
     "tottenham hotspur": "tottenham",
     "newcastle utd": "newcastle united",
     "west ham utd": "west ham united",
+    "west ham": "west ham united",
     "sheffield utd": "sheffield united",
     "leeds utd": "leeds united",
     "inter milan": "inter",
@@ -93,10 +102,21 @@ def takim_normalize(ad):
     if not ad:
         return ""
     s = str(ad).lower().strip()
-    s = s.replace("ı", "i").replace("İ", "i").replace("ğ", "g").replace("ü", "u").replace("ş", "s").replace("ö", "o").replace("ç", "c")
+    s = (
+        s.replace("ı", "i")
+        .replace("İ", "i")
+        .replace("ğ", "g")
+        .replace("ü", "u")
+        .replace("ş", "s")
+        .replace("ö", "o")
+        .replace("ç", "c")
+    )
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
     s = re.sub(r"[^a-z0-9\s]", " ", s)
-    for ek in ["fc", "fk", "sk", "jk", "as", "cf", "sc", "ac", "bc", "sv", "vfb", "tsg", "1", "04", "05", "1899", "1907", "1905", "1903"]:
+    for ek in [
+        "fc", "fk", "sk", "jk", "as", "cf", "sc", "ac", "bc", "sv",
+        "vfb", "tsg", "1", "04", "05", "1899", "1907", "1905", "1903",
+    ]:
         s = re.sub(rf"\b{ek}\b", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return TAKIM_SOZLUGU.get(s, s)
@@ -115,9 +135,7 @@ def takim_eslesme_skoru(ad1, ad2):
     k2 = set(n2.split())
     if not k1 or not k2:
         return 0.0
-    kesisim = len(k1 & k2)
-    birlesim = len(k1 | k2)
-    return kesisim / birlesim
+    return len(k1 & k2) / len(k1 | k2)
 
 
 def _espn_lig_kodu_bul(lig_adi):
@@ -182,7 +200,16 @@ def espn_lig_ozeti_getir(lig_adi):
                     t_ad = (c.get("team") or {}).get("displayName") or ""
                     norm = takim_normalize(t_ad)
                     if norm not in takim_harita:
-                        takim_harita[norm] = {"espn_ad": t_ad, "sira": None, "puan": None, "oynanan": 0, "atilan": 0, "yenilen": 0, "form": "", "sakatlar": []}
+                        takim_harita[norm] = {
+                            "espn_ad": t_ad,
+                            "sira": None,
+                            "puan": None,
+                            "oynanan": 0,
+                            "atilan": 0,
+                            "yenilen": 0,
+                            "form": "",
+                            "sakatlar": [],
+                        }
                     if c.get("form"):
                         takim_harita[norm]["form"] = str(c.get("form"))
     except Exception:
@@ -247,7 +274,11 @@ def poisson_olasiliklar(lam_ev, lam_dep):
             if tot >= 1:
                 iy_05 += p * 0.45
 
-    top_skorlar = sorted([(k, round(v, 1)) for k, v in skor_olasilik.items()], key=lambda x: x[1], reverse=True)
+    top_skorlar = sorted(
+        [(k, round(v, 1)) for k, v in skor_olasilik.items()],
+        key=lambda x: x[1],
+        reverse=True,
+    )
     return {
         "MS1_%": round(ms1 * 100, 1),
         "MSX_%": round(msx * 100, 1),
@@ -273,9 +304,6 @@ def poisson_olasiliklar(lam_ev, lam_dep):
 
 
 def espn_ve_arsiv_tam_analiz(mac_bilgisi, df_gecmis=None):
-    """
-    ESPN Canli Puan/Form + Arsiv Ic/Dis Saha Ayrimli Gol Ortalamalari + Fikstur Yorgunlugu
-    """
     ev = str(mac_bilgisi.get("Ev") or "").strip()
     dep = str(mac_bilgisi.get("Dep") or "").strip()
     lig = str(mac_bilgisi.get("Lig") or "").strip()
@@ -321,10 +349,10 @@ def espn_ve_arsiv_tam_analiz(mac_bilgisi, df_gecmis=None):
         if "Tarih" in df_gecmis.columns:
             try:
                 mac_dt = datetime.strptime(str(mac_bilgisi.get("Tarih") or ""), "%d.%m.%Y")
-                ev_tum = df_gecmis[(ev_col == ev_norm) | (dep_col == ev_norm)].tail(1)
-                dep_tum = df_gecmis[(ev_col == dep_norm) | (dep_col == dep_norm)].tail(1)
+                ev_tum = df_gecmis[(ev_col == ev_norm) | (dep_col == ev_norm)].tail(10)
+                dep_tum = df_gecmis[(ev_col == dep_norm) | (dep_col == dep_norm)].tail(10)
                 if not ev_tum.empty:
-                    son_ev_dt = pd.to_datetime(ev_tum["Tarih"].iloc[0], dayfirst=True, errors="coerce")
+                    son_ev_dt = pd.to_datetime(ev_tum["Tarih"], dayfirst=True, errors="coerce").max()
                     if pd.notna(son_ev_dt):
                         fark = (mac_dt - son_ev_dt.to_pydatetime()).days
                         if 1 <= fark <= 14:
@@ -332,7 +360,7 @@ def espn_ve_arsiv_tam_analiz(mac_bilgisi, df_gecmis=None):
                             if fark <= 3:
                                 yorgunluk_notu.append(f"{ev} son maçını {fark} gün önce oynadı (yorgunluk riski)")
                 if not dep_tum.empty:
-                    son_dep_dt = pd.to_datetime(dep_tum["Tarih"].iloc[0], dayfirst=True, errors="coerce")
+                    son_dep_dt = pd.to_datetime(dep_tum["Tarih"], dayfirst=True, errors="coerce").max()
                     if pd.notna(son_dep_dt):
                         fark = (mac_dt - son_dep_dt.to_pydatetime()).days
                         if 1 <= fark <= 14:
@@ -372,7 +400,11 @@ def espn_ve_arsiv_tam_analiz(mac_bilgisi, df_gecmis=None):
     lam_ev = round(float(np.clip(lam_ev, 0.45, 3.60)), 2)
     lam_dep = round(float(np.clip(lam_dep, 0.35, 3.30)), 2)
 
-    kaynak_etiket = "ESPN Canlı API + İç/Dış Saha Arşivi" if (ev_espn or dep_espn) else "İç/Dış Saha Arşivi + Maçkolik Web Teyit"
+    kaynak_etiket = (
+        "ESPN Canlı API + İç/Dış Saha Arşivi"
+        if (ev_espn or dep_espn)
+        else "İç/Dış Saha Arşivi + Canlı Oran Dengesi"
+    )
 
     return {
         "kaynak": kaynak_etiket,
