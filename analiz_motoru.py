@@ -6,8 +6,6 @@ from google import genai
 from google.genai import types
 from istatistik_motoru import (
     takim_normalize,
-    takim_eslesme_skoru,
-    espn_lig_ozeti_getir,
     poisson_olasiliklar,
     espn_ve_arsiv_tam_analiz,
 )
@@ -26,6 +24,18 @@ GEMINI_MODELLERI = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.1-fla
 
 def veritabani_yukle(dosya_yolu="mac_veritabani.parquet"):
     return pd.read_parquet(dosya_yolu)
+
+
+def _gecerli_oran(val, min_oran=1.25):
+    if val is None:
+        return None
+    try:
+        if pd.isna(val):
+            return None
+        f = round(float(val), 2)
+        return f if f >= min_oran else None
+    except Exception:
+        return None
 
 
 def _gemini_icerik_uret(api_key, icerik_parcalari, sicaklik=0.35):
@@ -177,8 +187,8 @@ def mantikli_banko_ve_skor_sec(olasilik_haritasi, acik_marketler, top_skorlar, m
     for m_adi, oran_v in acik_marketler.items():
         if m_adi not in olasilik_haritasi:
             continue
-        oran = float(oran_v)
-        if oran < 1.25 or oran > 2.15:
+        oran = _gecerli_oran(oran_v, 1.25)
+        if oran is None or oran > 2.15:
             continue
         model_p, kat = olasilik_haritasi[m_adi]
         if model_p < min_ihtimal or model_p > 95.0:
@@ -237,7 +247,33 @@ def mantikli_banko_ve_skor_sec(olasilik_haritasi, acik_marketler, top_skorlar, m
     return b1, b2, uyumlu_skorlar[:2]
 
 
-def takim_gecmisi_ve_oran_tahmini(df_gecmis, ev, dep, o1=None, ox=None, o2=None, analiz_paket=None):
+def en_iyi_surpriz_sec(olasilik_haritasi, acik_marketler):
+    adaylar = []
+    for m_adi, oran_v in acik_marketler.items():
+        if m_adi not in olasilik_haritasi:
+            continue
+        oran = _gecerli_oran(oran_v, 2.16)
+        if oran is None or oran > 6.50:
+            continue
+        model_p, kat = olasilik_haritasi[m_adi]
+        if model_p < 22.0:
+            continue
+        edge = round(((model_p / 100.0) * oran - 1.0) * 100.0, 1)
+        adaylar.append({
+            "tercih": m_adi,
+            "oran": round(oran, 2),
+            "ihtimal": round(model_p, 1),
+            "edge": edge,
+            "kategori": kat,
+            "puan": model_p * 0.6 + edge * 0.8,
+        })
+    if not adaylar:
+        return None
+    adaylar.sort(key=lambda x: x["puan"], reverse=True)
+    return adaylar[0]
+
+
+def takim_gecmisi_ozeti(df_gecmis, ev, dep):
     ev_norm = takim_normalize(ev)
     dep_norm = takim_normalize(dep)
 
@@ -250,25 +286,10 @@ def takim_gecmisi_ve_oran_tahmini(df_gecmis, ev, dep, o1=None, ox=None, o2=None,
     ev_gol_ort = round(float(ev_maclar["MS_Ev"].mean()), 2) if not ev_maclar.empty else 1.40
     dep_gol_ort = round(float(dep_maclar["MS_Dep"].mean()), 2) if not dep_maclar.empty else 1.15
 
-    if o1 is None or ox is None or o2 is None or pd.isna(o1) or pd.isna(ox) or pd.isna(o2):
-        if analiz_paket:
-            pois = poisson_olasiliklar(analiz_paket["lambda_ev"], analiz_paket["lambda_dep"])
-            p1 = np.clip(pois["MS1_%"] / 100.0, 0.14, 0.78)
-            px = np.clip(pois["MSX_%"] / 100.0, 0.16, 0.36)
-            p2 = np.clip(pois["MS2_%"] / 100.0, 0.12, 0.75)
-        else:
-            p1, px, p2 = 0.44, 0.27, 0.29
-        top = p1 + px + p2
-        p1, px, p2 = p1 / top, px / top, p2 / top
-        o1 = round(1.0 / (p1 * 1.05), 2)
-        ox = round(1.0 / (px * 1.05), 2)
-        o2 = round(1.0 / (p2 * 1.05), 2)
-
-    ozet_metin = (
+    return (
         f"Ev ({ev}) İç Saha Ort: {ev_gol_ort} ({len(ev_maclar)} maç) | "
         f"Dep ({dep}) Dış Saha Ort: {dep_gol_ort} ({len(dep_maclar)} maç)"
     )
-    return float(o1), float(ox), float(o2), ozet_metin
 
 
 def _olasilik_haritasi_uret(pois, ms_sub, iy_sub, kg_sub, gol_sub, iy_sub_gol, ms_e, ms_d, korn_gecerli, nesine_m):
@@ -314,32 +335,43 @@ def _olasilik_haritasi_uret(pois, ms_sub, iy_sub, kg_sub, gol_sub, iy_sub_gol, m
     return harita
 
 
-def _acik_marketleri_derle(ekstra_oranlar, ref_1, ref_x, ref_2):
+def _acik_marketleri_derle(ekstra_oranlar):
     acik_m = {}
     ham_m = ekstra_oranlar.get("Nesine_Marketler")
     if isinstance(ham_m, dict):
         for k, v in ham_m.items():
-            try:
-                fv = round(float(v), 2)
-                if fv >= 1.25:
-                    acik_m[str(k)] = fv
-            except Exception:
-                continue
+            fv = _gecerli_oran(v, 1.25)
+            if fv is not None:
+                acik_m[str(k)] = fv
 
-    for etiket, val in [
-        ("MS 1", ref_1),
-        ("MS 0", ref_x),
-        ("MS 2", ref_2),
-        ("2.5 Gol Üst", ekstra_oranlar.get("Oran_Ust25")),
+    for etiket, col_ad in [
+        ("MS 1", "Oran_1"),
+        ("MS 0", "Oran_X"),
+        ("MS 2", "Oran_2"),
+        ("2.5 Gol Üst", "Oran_Ust25"),
     ]:
-        if etiket not in acik_m and val is not None and not pd.isna(val):
-            try:
-                fv = round(float(val), 2)
-                if fv >= 1.25:
-                    acik_m[etiket] = fv
-            except Exception:
-                pass
+        if etiket not in acik_m:
+            fv = _gecerli_oran(ekstra_oranlar.get(col_ad), 1.25)
+            if fv is not None:
+                acik_m[etiket] = fv
+
     return acik_m
+
+
+def _havuz_benzerlik_mesafesi(valid_df, o1_gercek, ox_gercek, o2_gercek, pois):
+    if o1_gercek is not None and ox_gercek is not None and o2_gercek is not None:
+        d1 = np.log(valid_df["Oran_1"].values) - np.log(o1_gercek)
+        dx = np.log(valid_df["Oran_X"].values) - np.log(ox_gercek)
+        d2 = np.log(valid_df["Oran_2"].values) - np.log(o2_gercek)
+        return np.sqrt(d1 ** 2 + dx ** 2 + d2 ** 2)
+
+    p1_t = pois["MS1_%"] / 100.0
+    px_t = pois["MSX_%"] / 100.0
+    p2_t = pois["MS2_%"] / 100.0
+    v_p1 = 1.0 / valid_df["Oran_1"].values
+    v_px = 1.0 / valid_df["Oran_X"].values
+    v_p2 = 1.0 / valid_df["Oran_2"].values
+    return np.sqrt((v_p1 - p1_t) ** 2 + (v_px - px_t) ** 2 + (v_p2 - p2_t) ** 2) * 2.2
 
 
 def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
@@ -349,17 +381,15 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
 
     analiz_p = espn_ve_arsiv_tam_analiz(ekstra_oranlar, df_gecmis=df)
     pois = poisson_olasiliklar(analiz_p["lambda_ev"], analiz_p["lambda_dep"])
+    takim_ozet = takim_gecmisi_ozeti(df, ev, dep)
 
-    ref_1, ref_x, ref_2, takim_ozet = takim_gecmisi_ve_oran_tahmini(
-        df, ev, dep, oran_1, oran_x, oran_2, analiz_paket=analiz_p
-    )
+    acik_m = _acik_marketleri_derle(ekstra_oranlar)
+    o1_gercek = acik_m.get("MS 1") or _gecerli_oran(oran_1, 1.25)
+    ox_gercek = acik_m.get("MS 0") or _gecerli_oran(oran_x, 1.25)
+    o2_gercek = acik_m.get("MS 2") or _gecerli_oran(oran_2, 1.25)
 
     valid = df[(df["Oran_1"] > 1.01) & (df["Oran_X"] > 1.01) & (df["Oran_2"] > 1.01)].copy()
-    d1 = np.log(valid["Oran_1"].values) - np.log(ref_1)
-    dx = np.log(valid["Oran_X"].values) - np.log(ref_x)
-    d2 = np.log(valid["Oran_2"].values) - np.log(ref_2)
-
-    dist_arr = np.sqrt(d1 ** 2 + dx ** 2 + d2 ** 2)
+    dist_arr = _havuz_benzerlik_mesafesi(valid, o1_gercek, ox_gercek, o2_gercek, pois)
     secilen_idx = _en_benzer_indeksleri_bul(dist_arr)
     benzerler = valid.iloc[secilen_idx].copy()
     benzer_mesafeler = dist_arr[secilen_idx]
@@ -387,7 +417,6 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
             korn_gecerli = benzerler[col].dropna().values
             break
 
-    acik_m = _acik_marketleri_derle(ekstra_oranlar, ref_1, ref_x, ref_2)
     olasilik_haritasi = _olasilik_haritasi_uret(
         pois, ms_sub, iy_sub, kg_sub, gol_sub, iy_sub_gol, ms_e, ms_d, korn_gecerli, acik_m
     )
@@ -395,6 +424,7 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
     b1, b2, uyumlu_skorlar = mantikli_banko_ve_skor_sec(
         olasilik_haritasi, acik_m, pois["Top_Skorlar"]
     )
+    surpriz_secim = en_iyi_surpriz_sec(olasilik_haritasi, acik_m)
 
     p_21 = round(float(((iy_sub == "A") & (ms_sub == "H")).mean() * 100), 1)
     p_12 = round(float(((iy_sub == "H") & (ms_sub == "A")).mean() * 100), 1)
@@ -402,14 +432,15 @@ def benzer_maclari_analiz_et(df, oran_1, oran_x, oran_2, ekstra_oranlar=None):
     ozet = {
         "Mackolik": analiz_p,
         "Takim_Ozet": takim_ozet,
-        "Nesine_Oran_1": ref_1,
-        "Nesine_Oran_X": ref_x,
-        "Nesine_Oran_2": ref_2,
+        "Nesine_Oran_1": o1_gercek,
+        "Nesine_Oran_X": ox_gercek,
+        "Nesine_Oran_2": o2_gercek,
         "Acik_Marketler": acik_m,
         "Orneklem_Sayisi": n,
         "Toplam_Havuz": len(df),
         "Kilitli_Banko_1": b1,
         "Kilitli_Banko_2": b2,
+        "Kilitli_Surpriz": surpriz_secim,
         "Kilitli_Skorlar": uyumlu_skorlar,
         "Top_Skorlar": pois["Top_Skorlar"][:6],
         "Olasilik_Haritasi": olasilik_haritasi,
@@ -493,18 +524,25 @@ def gunun_bankolarini_tara(df_gecmis, df_bulten, min_yuzde=70.0):
         if idx in detay_harita and detay_harita[idx]:
             r_dict["Nesine_Marketler"] = detay_harita[idx]
 
+        acik_m = _acik_marketleri_derle(r_dict)
+        if not acik_m:
+            continue
+
         analiz_p = espn_ve_arsiv_tam_analiz(r_dict, df_gecmis=df_gecmis)
         pois = poisson_olasiliklar(analiz_p["lambda_ev"], analiz_p["lambda_dep"])
-        ref_1, ref_x, ref_2, _ = takim_gecmisi_ve_oran_tahmini(
-            df_gecmis, r_dict.get("Ev", ""), r_dict.get("Dep", ""),
-            r_dict.get("Oran_1"), r_dict.get("Oran_X"), r_dict.get("Oran_2"),
-            analiz_paket=analiz_p,
-        )
 
-        dist_arr = np.sqrt((v_o1 - np.log(ref_1)) ** 2 + (v_ox - np.log(ref_x)) ** 2 + (v_o2 - np.log(ref_2)) ** 2)
+        o1_g = acik_m.get("MS 1") or _gecerli_oran(r_dict.get("Oran_1"), 1.25)
+        ox_g = acik_m.get("MS 0") or _gecerli_oran(r_dict.get("Oran_X"), 1.25)
+        o2_g = acik_m.get("MS 2") or _gecerli_oran(r_dict.get("Oran_2"), 1.25)
+
+        if o1_g and ox_g and o2_g:
+            dist_arr = np.sqrt((v_o1 - np.log(o1_g)) ** 2 + (v_ox - np.log(ox_g)) ** 2 + (v_o2 - np.log(o2_g)) ** 2)
+        else:
+            p1_t, px_t, p2_t = pois["MS1_%"] / 100.0, pois["MSX_%"] / 100.0, pois["MS2_%"] / 100.0
+            dist_arr = np.sqrt(((1.0 / valid["Oran_1"].values) - p1_t) ** 2 + ((1.0 / valid["Oran_X"].values) - px_t) ** 2 + ((1.0 / valid["Oran_2"].values) - p2_t) ** 2) * 2.2
+
         sec_idx = _en_benzer_indeksleri_bul(dist_arr)
 
-        acik_m = _acik_marketleri_derle(r_dict, ref_1, ref_x, ref_2)
         harita = _olasilik_haritasi_uret(
             pois,
             v_ms[sec_idx],
@@ -519,7 +557,7 @@ def gunun_bankolarini_tara(df_gecmis, df_bulten, min_yuzde=70.0):
         )
 
         b1, _, _ = mantikli_banko_ve_skor_sec(harita, acik_m, pois["Top_Skorlar"], min_ihtimal=float(min_yuzde))
-        if not b1:
+        if not b1 or b1["oran"] < 1.25:
             continue
 
         ozet_etiket = f"xG {analiz_p['lambda_ev']}-{analiz_p['lambda_dep']}"
@@ -565,14 +603,10 @@ def gunun_geri_donus_radari(df_gecmis, df_bulten):
 
     adaylar = []
     for idx, r in df_bulten.head(100).iterrows():
-        o1, ox, o2 = r.get("Oran_1"), r.get("Oran_X"), r.get("Oran_2")
-        if o1 is None or ox is None or o2 is None or pd.isna(o1) or pd.isna(ox) or pd.isna(o2):
-            continue
-        try:
-            f1, fx, f2 = float(o1), float(ox), float(o2)
-            if f1 <= 1.01 or fx <= 1.01 or f2 <= 1.01:
-                continue
-        except Exception:
+        f1 = _gecerli_oran(r.get("Oran_1"), 1.25)
+        fx = _gecerli_oran(r.get("Oran_X"), 1.25)
+        f2 = _gecerli_oran(r.get("Oran_2"), 1.25)
+        if f1 is None or fx is None or f2 is None:
             continue
 
         dist_arr = np.sqrt((v_o1 - np.log(f1)) ** 2 + (v_ox - np.log(fx)) ** 2 + (v_o2 - np.log(f2)) ** 2)
@@ -610,26 +644,44 @@ def gemini_mac_analizi(api_key, mac_bilgisi, ozet, gorsel_baytlari=None, kullani
     acik_m = ozet.get("Acik_Marketler") or {}
     b1 = ozet.get("Kilitli_Banko_1")
     b2 = ozet.get("Kilitli_Banko_2")
+    surp = ozet.get("Kilitli_Surpriz")
     k_skor = ozet.get("Kilitli_Skorlar") or []
     harita = ozet.get("Olasilik_Haritasi") or {}
 
-    market_satirlari = "\n".join([f"- {k}: {v:.2f}" for k, v in list(acik_m.items())[:45]]) or "- Sadece temel 1X2 oranları açık"
+    if acik_m:
+        market_satirlari = "\n".join([f"- {k}: {v:.2f}" for k, v in list(acik_m.items())[:45]])
+    else:
+        market_satirlari = "- İDDAA RESMİ BÜLTENİNDE BU MAÇ İÇİN HENÜZ 1.25 ÜZERİ ORAN AÇILMAMIŞTIR."
+
     olasilik_satirlari = "\n".join([f"- {k} ({v[1]}): %{v[0]}" for k, v in harita.items()])
 
     kilit_bilgi = ""
     if b1:
-        kilit_bilgi += f"\nKİLİTLİ 1. BANKO: {b1['tercih']} (Oran: {b1['oran']:.2f}, İhtimal: %{b1['ihtimal']}, Edge: {b1['edge']:+.1f}%)"
+        kilit_bilgi += f"\nKİLİTLİ 1. BANKO: {b1['tercih']} (Resmi Oran: {b1['oran']:.2f}, İhtimal: %{b1['ihtimal']}, Edge: {b1['edge']:+.1f}%)"
+    else:
+        kilit_bilgi += "\nKİLİTLİ BANKO DURUMU: İddaa'da bu maç için henüz 1.25-2.15 bandında açık oran bulunmadığı için banko oran kilitlenmedi."
+
     if b2:
-        kilit_bilgi += f"\nKİLİTLİ 2. BANKO: {b2['tercih']} (Oran: {b2['oran']:.2f}, İhtimal: %{b2['ihtimal']}, Edge: {b2['edge']:+.1f}%)"
+        kilit_bilgi += f"\nKİLİTLİ 2. BANKO: {b2['tercih']} (Resmi Oran: {b2['oran']:.2f}, İhtimal: %{b2['ihtimal']}, Edge: {b2['edge']:+.1f}%)"
+
+    if surp:
+        kilit_bilgi += f"\nKİLİTLİ SÜRPRİZ (2.15+): {surp['tercih']} (Resmi Oran: {surp['oran']:.2f}, İhtimal: %{surp['ihtimal']}, Edge: {surp['edge']:+.1f}%)"
+    else:
+        kilit_bilgi += "\nKİLİTLİ SÜRPRİZ DURUMU: İddaa'da 2.15 üzeri açık sürpriz marketi henüz yok."
+
     if len(k_skor) >= 2:
         kilit_bilgi += f"\nKİLİTLİ UYUMLU SKORLAR: {k_skor[0][0]} (%{k_skor[0][1]}) ve {k_skor[1][0]} (%{k_skor[1][1]})"
+
+    o1_txt = f"{ozet['Nesine_Oran_1']:.2f}" if ozet.get("Nesine_Oran_1") else "Kapalı/Açılmadı"
+    ox_txt = f"{ozet['Nesine_Oran_X']:.2f}" if ozet.get("Nesine_Oran_X") else "Kapalı/Açılmadı"
+    o2_txt = f"{ozet['Nesine_Oran_2']:.2f}" if ozet.get("Nesine_Oran_2") else "Kapalı/Açılmadı"
 
     prompt = f"""Sen profesyonel, veri odaklı bir futbol ve İddaa oran analistisin. Aşağıdaki gerçek verileri sentezleyerek maçı Türkçe olarak derinlemesine analiz et.
 
 MAÇ BİLGİSİ:
 - Karşılaşma: {mac_bilgisi.get('Mac_Adi')}
 - Lig: {mac_bilgisi.get('Lig')} | Tarih/Saat: {mac_bilgisi.get('Tarih')} {mac_bilgisi.get('Saat')}
-- İddaa MS Oranları: 1 ({ozet.get('Nesine_Oran_1')}) | 0 ({ozet.get('Nesine_Oran_X')}) | 2 ({ozet.get('Nesine_Oran_2')})
+- İddaa Resmi MS Oranları (1.25+): 1 ({o1_txt}) | 0 ({ox_txt}) | 2 ({o2_txt})
 - Kullanıcı Özel Notu: {kullanici_notu or 'Yok'}
 
 ESPN CANLI VERİ + İÇ/DIŞ SAHA ARŞİVİ (%55 AĞIRLIK):
@@ -644,38 +696,39 @@ HARMANLANMIŞ MODEL OLASILIKLARI:
 {olasilik_satirlari}
 - İY/MS Geri Dönüş Oranları: 2/1 %{ozet.get('IY_MS', {}).get('2/1_%', 0)} | 1/2 %{ozet.get('IY_MS', {}).get('1/2_%', 0)}
 
-İDDAA / NESİNE AÇIK MARKETLER (1.25+):
+İDDAA / NESİNE RESMİ AÇIK MARKETLER (YALNIZCA 1.25+):
 {market_satirlari}
 {kilit_bilgi}
 
-KURALLAR:
-1. Yalnızca yukarıdaki açık marketlerden ve gerçek oranlardan bahset; uydurma oran yazma.
-2. Kilitli Banko ve Kilitli Skorlar verilmişse bunlarla çelişme, neden mantıklı ve değerli (Edge) olduklarını taktiksel olarak açıkla.
-3. Çıktını TAM OLARAK aşağıdaki 10 başlık formatını bozmadan üret (her başlık `### ` ile başlamalı):
+KATI KURALLAR (İHLAL ETMEK KESİNLİKLE YASAKTIR):
+1. Yukarıdaki `İDDAA / NESİNE RESMİ AÇIK MARKETLER` listesinde BİREBİR YER ALMAYAN hiçbir bahis için oran yazma, tahmini/sanal oran üretme.
+2. **1.25 altında hiçbir oran rakamı yazma** (örneğin 1.15, 1.20 gibi rakamlar kesinlikle yasaktır).
+3. İddaa bülteninde henüz oran açılmamışsa (liste boşsa veya ilgili market listede yoksa), açıkça **"İddaa resmi bülteninde bu market için henüz 1.25 üzeri oran açılmamıştır"** yaz; sadece model yüzdelerini ve taktiksel durumu yorumla.
+4. Çıktını TAM OLARAK aşağıdaki 10 başlık formatını bozmadan üret (her başlık `### ` ile başlamalı):
 
 ### 📖 MAÇ HİKAYESİ & DETAYLI GEREKÇELENDİRME
-(Maçın temposunu, taktik eşleşmesini, iç/dış saha xG farkını ve oran hareketini 2-3 akıcı paragrafta anlat.)
+(Maçın temposunu, taktik eşleşmesini ve iç/dış saha xG farkını 2-3 akıcı paragrafta anlat.)
 
 ### 🛡️ BANKO TERCİHLER
-(Kilitli banko tercihlerin istatistiksel ve taktiksel gerekçesini maddeler halinde yaz.)
+(Kilitli banko varsa resmi oranıyla gerekçelendir; yoksa İddaa'da henüz 1.25+ oran açılmadığını belirtip en yüksek ihtimalli istatistiksel senaryoyu oransız yaz.)
 
 ### 💣 BEKLENEN TAKTİK SÜRPRİZ
-(Oranı 2.15 üzeri olan veya 2/1 - 1/2 / handikap / skor bazlı en mantıklı yüksek oranlı senaryoyu açıkla.)
+(Kilitli sürpriz varsa resmi oranıyla yaz; yoksa İddaa'da 2.15+ açık market olmadığını belirtip taktiksel sürpriz senaryosunu oransız yaz.)
 
 ### 🎯 BEKLENEN EN YÜKSEK OLASILIKLI 2 SKOR
 (Kilitli 2 skorun maç senaryosuna nasıl oturduğunu kısaca açıkla.)
 
 ### 🏆 TARAF & HANDİKAP
-(MS 1-0-2, Çifte Şans ve Handikap analizini madde madde yaz.)
+(Yalnızca açık 1.25+ oranları ve model yüzdelerini kullanarak taraf analizini yaz.)
 
 ### ⚽ ALT/ÜST, GOLLER, TAKIM & KOMBO
-(1.5/2.5/3.5 Alt-Üst, Takım golleri ve MS+Alt/Üst kombo analizini madde madde yaz.)
+(Yalnızca açık 1.25+ oranları ve model yüzdelerini kullanarak gol analizini yaz.)
 
 ### ⏱️ DEVRE (İY / 2Y) & İY/MS
-(İlk yarı 0.5 Üst, İY taraf ve İY/MS ihtimallerini madde madde yaz.)
+(İlk yarı 0.5 Üst, İY taraf ve İY/MS ihtimallerini yaz.)
 
 ### 🤝 KARŞILIKLI GOL & ÖZEL MARKET
-(KG Var/Yok ve gol aralığı analizini madde madde yaz.)
+(KG Var/Yok ve gol aralığı analizini yaz.)
 
 ### 🚩 KORNER / KART & OYUN BASKISI
 (Takımların hücum baskısı ve oyun sertliğine göre korner/kart beklentisini yaz.)
@@ -691,35 +744,34 @@ KURALLAR:
             except Exception:
                 continue
 
-    return _gemini_icerik_uret(api_key, icerik, sicaklik=0.35)
+    return _gemini_icerik_uret(api_key, icerik, sicaklik=0.25)
 
 
 def sansli_mac_oner(api_key, df_gecmis, havuz_df):
     if havuz_df is None or havuz_df.empty:
         return None, "Bültende uygun maç bulunamadı."
 
-    bankolar = gunun_bankolarini_tara(df_gecmis, havuz_df.head(35), min_yuzde=68.0)
-    if not bankolar.empty:
-        ust_dilim = bankolar.head(min(5, len(bankolar)))
-        secilen_banko = ust_dilim.iloc[random.randrange(len(ust_dilim))]
-        mac_dict = havuz_df.iloc[int(secilen_banko["Row_Index"])].to_dict()
-        tercih_ozet = (
-            f"Öne Çıkan Değer Tercihi: **{secilen_banko['Banko_Tercih']}** "
-            f"(Oran: **{secilen_banko['Oran']:.2f}** | Model İhtimali: **%{secilen_banko['Ihtimal_%']}** | Edge: **{secilen_banko['Edge_%']:+.1f}%**)"
-        )
-    else:
-        mac_dict = havuz_df.iloc[random.randrange(len(havuz_df))].to_dict()
-        tercih_ozet = f"MS Oranları: 1 ({mac_dict.get('Oran_1')}) - 0 ({mac_dict.get('Oran_X')}) - 2 ({mac_dict.get('Oran_2')})"
+    bankolar = gunun_bankolarini_tara(df_gecmis, havuz_df.head(45), min_yuzde=68.0)
+    if bankolar.empty:
+        return None, "⚠️ Seçili bültende henüz 1.25+ resmi İddaa oranı açılmış uygun maç bulunamadı."
+
+    ust_dilim = bankolar.head(min(5, len(bankolar)))
+    secilen_banko = ust_dilim.iloc[random.randrange(len(ust_dilim))]
+    mac_dict = havuz_df.iloc[int(secilen_banko["Row_Index"])].to_dict()
+    tercih_ozet = (
+        f"Öne Çıkan Resmi İddaa Tercihi: **{secilen_banko['Banko_Tercih']}** "
+        f"(Resmi Oran: **{secilen_banko['Oran']:.2f}** | Model İhtimali: **%{secilen_banko['Ihtimal_%']}** | Edge: **{secilen_banko['Edge_%']:+.1f}%**)"
+    )
 
     analiz_p = espn_ve_arsiv_tam_analiz(mac_dict, df_gecmis=df_gecmis)
-    prompt = f"""Günün şanslı maç seçimi olarak şu karşılaşma belirlendi:
+    prompt = f"""Günün şanslı maç seçimi olarak İddaa resmi bülteninden şu karşılaşma belirlendi:
 Maç: {mac_dict.get('Mac_Adi')} ({mac_dict.get('Lig')} - {mac_dict.get('Tarih')} {mac_dict.get('Saat')})
 {tercih_ozet}
 Beklenen Gol (xG): Ev {analiz_p['lambda_ev']} - Dep {analiz_p['lambda_dep']}
 
-Bu maçın neden günün en cazip şanslı tercihi olduğunu 3-4 kısa, enerjik ve ikna edici cümleyle Türkçe özetle. Önerilen tercihi ve oranını kalın yaz."""
+Yalnızca yukarıdaki resmi tercihi ve oranı kullanarak bu maçın neden günün en cazip tercihi olduğunu 3 kısa cümleyle Türkçe özetle. Başka oran yazma."""
 
-    yorum = _gemini_icerik_uret(api_key, [prompt], sicaklik=0.5)
+    yorum = _gemini_icerik_uret(api_key, [prompt], sicaklik=0.35)
     return mac_dict, yorum
 
 
@@ -727,23 +779,27 @@ def bolgesel_kuponlar_uret(api_key, df_gecmis, mac_df, bolge_etiketi):
     if mac_df is None or mac_df.empty:
         return "⚠️ Seçili dönemde kupon oluşturulacak aktif maç bulunamadı."
 
-    bankolar = gunun_bankolarini_tara(df_gecmis, mac_df.head(65), min_yuzde=62.0)
+    bankolar = gunun_bankolarini_tara(df_gecmis, mac_df.head(75), min_yuzde=62.0)
     if bankolar.empty:
-        return "⚠️ Kriterlere uygun pozitif değerli (Edge) maç bulunamadı. Lütfen daha geniş bir bülten dönemi seçin."
+        return "⚠️ İddaa resmi bülteninde henüz 1.25+ oranı açılmış ve kriterlere uyan maç bulunamadı."
 
     aday_listesi = []
     for _, r in bankolar.head(24).iterrows():
+        if float(r["Oran"]) < 1.25:
+            continue
         aday_listesi.append(
-            f"- {r['Saat']} | {r['Lig']} | {r['Mac_Adi']} -> Tercih: {r['Banko_Tercih']} | Oran: {r['Oran']:.2f} | Model İhtimali: %{r['Ihtimal_%']} | Edge: {r['Edge_%']:+.1f}%"
+            f"- {r['Saat']} | {r['Lig']} | {r['Mac_Adi']} -> Tercih: {r['Banko_Tercih']} | Resmi Oran: {r['Oran']:.2f} | Model İhtimali: %{r['Ihtimal_%']} | Edge: {r['Edge_%']:+.1f}%"
         )
 
     prompt = f"""Sen uzman bir İddaa kupon stratejistisin. Kapsam: **{bolge_etiketi}**.
-Aşağıda ESPN + İç/Dış Saha + 240.000+ maçlık havuz analizinden geçmiş, pozitif Edge değerine sahip güncel resmi oranlı maçlar yer alıyor:
+Aşağıda İddaa resmi bülteninde **1.25+ oranı gerçekten açık olan** ve pozitif Edge değerine sahip maçlar yer alıyor:
 
 {chr(10).join(aday_listesi)}
 
-GÖREVİN:
-Yukarıdaki listedeki maçları ve birebir aynı oranları kullanarak 3 farklı kupon oluştur. Aynı maçı aynı kuponda iki kez kullanma ve toplam oranları doğru çarp:
+KATI KURALLAR:
+1. Yalnızca yukarıdaki listedeki maçları ve birebir aynı resmi oranları kullan; listede olmayan maç veya oran ekleme.
+2. 1.25 altında hiçbir oran yazma.
+3. Aynı maçı aynı kuponda iki kez kullanma ve toplam oranları doğru çarp:
 
 ### 🛡️ 1. KUPON: GÜNÜN BANKO KALESİ (3 Maç)
 - En yüksek model ihtimaline sahip 3 güvenli tercihi seç, her maçın kısa gerekçesini yaz ve toplam kupon oranını belirt.
@@ -754,4 +810,4 @@ Yukarıdaki listedeki maçları ve birebir aynı oranları kullanarak 3 farklı 
 ### 🚀 3. KUPON: YÜKSEK ORANLI TAKTİK KOMBİNE (4 Maç)
 - Oranı 1.65 - 2.15 bandındaki değerli tercihlerden 4 maçlık yüksek getirili bir kombine oluştur ve toplam oranı belirt."""
 
-    return _gemini_icerik_uret(api_key, [prompt], sicaklik=0.35)
+    return _gemini_icerik_uret(api_key, [prompt], sicaklik=0.25)
