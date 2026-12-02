@@ -1,6 +1,7 @@
 import math
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 import requests
 import numpy as np
@@ -148,6 +149,16 @@ def _espn_lig_kodu_bul(lig_adi):
     return None
 
 
+def _espn_json_cek(url):
+    try:
+        r = requests.get(url, headers=ESPN_HEADERS, timeout=(2.5, 4.0))
+        if r.status_code == 200:
+            return r.json()
+    except Exception:
+        pass
+    return None
+
+
 def espn_lig_ozeti_getir(lig_adi):
     kod = _espn_lig_kodu_bul(lig_adi)
     if not kod:
@@ -157,63 +168,54 @@ def espn_lig_ozeti_getir(lig_adi):
     if kod in _ESPN_BELLEK and (simdi_ts - _ESPN_BELLEK[kod]["ts"] < 1800):
         return _ESPN_BELLEK[kod]["veri"]
 
+    url_st = f"https://site.api.espn.com/apis/v2/sports/soccer/{kod}/standings"
+    url_sb = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{kod}/scoreboard"
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_st = ex.submit(_espn_json_cek, url_st)
+        f_sb = ex.submit(_espn_json_cek, url_sb)
+        v_st = f_st.result()
+        v_sb = f_sb.result()
+
     takim_harita = {}
-    try:
-        r_st = requests.get(
-            f"https://site.api.espn.com/apis/v2/sports/soccer/{kod}/standings",
-            headers=ESPN_HEADERS,
-            timeout=8,
-        )
-        if r_st.status_code == 200:
-            v = r_st.json()
-            for child in v.get("children") or [v]:
-                entries = ((child.get("standings") or {}).get("entries")) or []
-                for idx, ent in enumerate(entries, start=1):
-                    t_obj = ent.get("team") or {}
-                    t_ad = t_obj.get("displayName") or t_obj.get("name") or ""
-                    norm = takim_normalize(t_ad)
-                    stats_map = {s.get("name"): s.get("value") for s in (ent.get("stats") or [])}
+    if isinstance(v_st, dict):
+        for child in v_st.get("children") or [v_st]:
+            entries = ((child.get("standings") or {}).get("entries")) or []
+            for idx, ent in enumerate(entries, start=1):
+                t_obj = ent.get("team") or {}
+                t_ad = t_obj.get("displayName") or t_obj.get("name") or ""
+                norm = takim_normalize(t_ad)
+                stats_map = {s.get("name"): s.get("value") for s in (ent.get("stats") or [])}
+                takim_harita[norm] = {
+                    "espn_ad": t_ad,
+                    "sira": int(stats_map.get("rank") or idx),
+                    "puan": int(stats_map.get("points") or 0),
+                    "oynanan": int(stats_map.get("gamesPlayed") or 0),
+                    "atilan": float(stats_map.get("pointsFor") or 0),
+                    "yenilen": float(stats_map.get("pointsAgainst") or 0),
+                    "form": "",
+                    "sakatlar": [],
+                }
+
+    if isinstance(v_sb, dict):
+        for ev in (v_sb.get("events") or []):
+            comp = (ev.get("competitions") or [{}])[0]
+            for c in (comp.get("competitors") or []):
+                t_ad = (c.get("team") or {}).get("displayName") or ""
+                norm = takim_normalize(t_ad)
+                if norm not in takim_harita:
                     takim_harita[norm] = {
                         "espn_ad": t_ad,
-                        "sira": int(stats_map.get("rank") or idx),
-                        "puan": int(stats_map.get("points") or 0),
-                        "oynanan": int(stats_map.get("gamesPlayed") or 0),
-                        "atilan": float(stats_map.get("pointsFor") or 0),
-                        "yenilen": float(stats_map.get("pointsAgainst") or 0),
+                        "sira": None,
+                        "puan": None,
+                        "oynanan": 0,
+                        "atilan": 0,
+                        "yenilen": 0,
                         "form": "",
                         "sakatlar": [],
                     }
-    except Exception:
-        pass
-
-    try:
-        r_sb = requests.get(
-            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{kod}/scoreboard",
-            headers=ESPN_HEADERS,
-            timeout=8,
-        )
-        if r_sb.status_code == 200:
-            v = r_sb.json()
-            for ev in (v.get("events") or []):
-                comp = (ev.get("competitions") or [{}])[0]
-                for c in (comp.get("competitors") or []):
-                    t_ad = (c.get("team") or {}).get("displayName") or ""
-                    norm = takim_normalize(t_ad)
-                    if norm not in takim_harita:
-                        takim_harita[norm] = {
-                            "espn_ad": t_ad,
-                            "sira": None,
-                            "puan": None,
-                            "oynanan": 0,
-                            "atilan": 0,
-                            "yenilen": 0,
-                            "form": "",
-                            "sakatlar": [],
-                        }
-                    if c.get("form"):
-                        takim_harita[norm]["form"] = str(c.get("form"))
-    except Exception:
-        pass
+                if c.get("form"):
+                    takim_harita[norm]["form"] = str(c.get("form"))
 
     _ESPN_BELLEK[kod] = {"ts": simdi_ts, "veri": takim_harita}
     return takim_harita
@@ -333,8 +335,8 @@ def espn_ve_arsiv_tam_analiz(mac_bilgisi, df_gecmis=None):
     yorgunluk_notu = []
 
     if df_gecmis is not None and not df_gecmis.empty:
-        ev_col = df_gecmis["Ev"].astype(str).apply(takim_normalize)
-        dep_col = df_gecmis["Dep"].astype(str).apply(takim_normalize)
+        ev_col = df_gecmis["Ev_Norm"] if "Ev_Norm" in df_gecmis.columns else df_gecmis["Ev"].astype(str).apply(takim_normalize)
+        dep_col = df_gecmis["Dep_Norm"] if "Dep_Norm" in df_gecmis.columns else df_gecmis["Dep"].astype(str).apply(takim_normalize)
 
         ev_ic_maclar = df_gecmis[ev_col == ev_norm].tail(15)
         dep_dis_maclar = df_gecmis[dep_col == dep_norm].tail(15)
