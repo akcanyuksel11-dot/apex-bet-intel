@@ -4,7 +4,22 @@ import re
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 import pandas as pd
-from bulten_cek import iddaa_bulten_getir, mac_detay_marketleri_getir, GUN_ISIMLERI, KOLONLAR
+from bulten_cek import iddaa_bulten_getir
+
+try:
+    from bulten_cek import mac_detay_marketleri_getir, GUN_ISIMLERI, KOLONLAR
+except ImportError:
+    GUN_ISIMLERI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
+    KOLONLAR = [
+        "Kod", "Iddaa_ID", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
+        "Lig", "Bes_Buyuk_TR", "Ev", "Dep", "Mac_Adi",
+        "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25", "Nesine_Marketler",
+    ]
+    def mac_detay_marketleri_getir(mac_bilgisi):
+        m = mac_bilgisi.get("Nesine_Marketler") if isinstance(mac_bilgisi, dict) else {}
+        return dict(m) if isinstance(m, dict) else {}
+
+from istatistik_motoru import takim_normalize
 from veri_guncelleyici import havuzu_guncelle_ve_birlestir
 from analiz_motoru import (
     veritabani_yukle,
@@ -104,13 +119,19 @@ if not st.session_state.get("giris_yapildi"):
     st.stop()
 
 
-@st.cache_data(show_spinner="Tarihsel veritabanı yükleniyor ve güncel maçlar birleştiriliyor...")
+@st.cache_data(show_spinner="Tarihsel veritabanı yükleniyor ve hızlı indeks oluşturuluyor...")
 def cached_veritabani(zorla_yenile=False):
     ana_df = veritabani_yukle("mac_veritabani.parquet")
-    return havuzu_guncelle_ve_birlestir(ana_df, zorla_yenile=zorla_yenile)
+    df_birlesik, eklenen = havuzu_guncelle_ve_birlestir(ana_df, zorla_yenile=zorla_yenile)
+    if not df_birlesik.empty:
+        if "Ev_Norm" not in df_birlesik.columns:
+            df_birlesik["Ev_Norm"] = df_birlesik["Ev"].astype(str).map(takim_normalize)
+        if "Dep_Norm" not in df_birlesik.columns:
+            df_birlesik["Dep_Norm"] = df_birlesik["Dep"].astype(str).map(takim_normalize)
+    return df_birlesik, eklenen
 
 
-@st.cache_data(ttl=300, show_spinner="İddaa Merkezi resmi bülten ve 10 sekme oranları çekiliyor...")
+@st.cache_data(ttl=300, show_spinner="İddaa Merkezi resmi bülten ve oranlar çekiliyor...")
 def cached_bulten(gun_anahtari):
     if os.path.exists(HAZIR_BULTEN_DOSYASI):
         try:
@@ -193,6 +214,21 @@ def bolumleri_ayir(metin):
 
 
 def analiz_calistir(api_key, df_g, mac_b, nereden, not_txt="", gorseller=None):
+    if "analiz_cache" not in st.session_state:
+        st.session_state["analiz_cache"] = {}
+
+    cache_anahtar = f"{mac_b.get('Mac_Adi')}|{mac_b.get('Tarih')}|{mac_b.get('Saat')}|{not_txt.strip()}"
+    if not gorseller and cache_anahtar in st.session_state["analiz_cache"]:
+        kayitli = st.session_state["analiz_cache"][cache_anahtar]
+        st.session_state.update({
+            "son_ozet": kayitli["ozet"],
+            "son_benzer_df": kayitli["benzer_df"],
+            "son_rapor": kayitli["rapor"],
+            "son_mac_bilgisi": kayitli["mac_b"],
+            "onceki_sayfa": nereden,
+        })
+        return
+
     mac_b = dict(mac_b)
     detay_m = mac_detay_marketleri_getir(mac_b)
     if detay_m:
@@ -209,11 +245,21 @@ def analiz_calistir(api_key, df_g, mac_b, nereden, not_txt="", gorseller=None):
     ozet, benzer_df = benzer_maclari_analiz_et(
         df_g, mac_b.get("Oran_1"), mac_b.get("Oran_X"), mac_b.get("Oran_2"), ekstra_oranlar=mac_b
     )
-    rapor = gemini_mac_analizi(api_key, mac_b, ozet, gorsel_baytlari=gorseller, kullanici_notu=not_txt)
+    rapor_ham = gemini_mac_analizi(api_key, mac_b, ozet, gorsel_baytlari=gorseller, kullanici_notu=not_txt)
+    rapor_bolumler = bolumleri_ayir(rapor_ham)
+
+    if not gorseller and not rapor_ham.startswith("Analiz sırasında"):
+        st.session_state["analiz_cache"][cache_anahtar] = {
+            "ozet": ozet,
+            "benzer_df": benzer_df,
+            "rapor": rapor_bolumler,
+            "mac_b": mac_b,
+        }
+
     st.session_state.update({
         "son_ozet": ozet,
         "son_benzer_df": benzer_df,
-        "son_rapor": bolumleri_ayir(rapor),
+        "son_rapor": rapor_bolumler,
         "son_mac_bilgisi": mac_b,
         "onceki_sayfa": nereden,
     })
@@ -233,8 +279,6 @@ if "hedef_sayfa_gecis" in st.session_state:
 bugun_anahtar = simdi_tr().strftime("%Y-%m-%d")
 df_gecmis, eklenen_mac = cached_veritabani(False)
 ham_bulten = cached_bulten(bugun_anahtar)
-if ham_bulten.empty:
-    cached_bulten.clear()
 df_aktif = aktif_maclar(ham_bulten)
 haftalik_gunler = haftalik_gunleri_olustur()
 
@@ -256,6 +300,7 @@ with st.sidebar:
                 os.remove(HAZIR_BULTEN_DOSYASI)
             except Exception:
                 pass
+        st.session_state.pop("analiz_cache", None)
         cached_bulten.clear()
         cached_bankolar.clear()
         cached_radar.clear()
