@@ -36,10 +36,18 @@ def _gemini_icerik_uret(api_key, icerik_parcalari, sicaklik=0.35):
     son_hata = ""
     for model_adi in GEMINI_MODELLERI:
         try:
+            try:
+                cfg = types.GenerateContentConfig(
+                    temperature=sicaklik,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                )
+            except Exception:
+                cfg = types.GenerateContentConfig(temperature=sicaklik)
+
             yanit = client.models.generate_content(
                 model=model_adi,
                 contents=icerik_parcalari,
-                config=types.GenerateContentConfig(temperature=sicaklik),
+                config=cfg,
             )
             if yanit and getattr(yanit, "text", None):
                 return yanit.text.strip()
@@ -207,8 +215,8 @@ def takim_gecmisi_ve_oran_tahmini(df_gecmis, ev, dep, o1=None, ox=None, o2=None,
     ev_norm = takim_normalize(ev)
     dep_norm = takim_normalize(dep)
 
-    ev_ser = df_gecmis["Ev"].astype(str).apply(takim_normalize)
-    dep_ser = df_gecmis["Dep"].astype(str).apply(takim_normalize)
+    ev_ser = df_gecmis["Ev_Norm"] if "Ev_Norm" in df_gecmis.columns else df_gecmis["Ev"].astype(str).apply(takim_normalize)
+    dep_ser = df_gecmis["Dep_Norm"] if "Dep_Norm" in df_gecmis.columns else df_gecmis["Dep"].astype(str).apply(takim_normalize)
 
     ev_maclar = df_gecmis[ev_ser == ev_norm].tail(30)
     dep_maclar = df_gecmis[dep_ser == dep_norm].tail(30)
