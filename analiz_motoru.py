@@ -21,7 +21,7 @@ except Exception:
 
 MIN_ORNEKLEM = 500
 BENZERLIK_YARICAP = 0.12
-GEMINI_MODELLERI = ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+GEMINI_MODELLERI = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.1-flash-lite"]
 
 
 def veritabani_yukle(dosya_yolu="mac_veritabani.parquet"):
@@ -33,15 +33,27 @@ def _gemini_icerik_uret(api_key, icerik_parcalari, sicaklik=0.35):
         return "⚠️ Gemini API anahtarı girilmemiş."
 
     client = genai.Client(api_key=str(api_key).strip())
-    denenenler = set()
+    aday_modeller = list(GEMINI_MODELLERI)
+
+    try:
+        for m in client.models.list():
+            m_name = (getattr(m, "name", "") or "").replace("models/", "").strip()
+            actions = getattr(m, "supported_actions", None) or []
+            if "generateContent" in actions and "flash" in m_name.lower():
+                if not any(x in m_name.lower() for x in ["tts", "image", "live", "audio", "2.0", "2.5"]):
+                    if m_name not in aday_modeller:
+                        aday_modeller.append(m_name)
+    except Exception:
+        pass
+
+    denenenler = []
     son_hata = ""
 
-    def _model_dene(model_adi):
-        nonlocal son_hata
-        temiz_ad = model_adi.replace("models/", "").strip()
-        if not temiz_ad or temiz_ad in denenler:
-            return None
-        denenenler.add(temiz_ad)
+    for m_ad in aday_modeller:
+        temiz_ad = str(m_ad).replace("models/", "").strip()
+        if not temiz_ad or temiz_ad in denenenler:
+            continue
+        denenenler.append(temiz_ad)
 
         ayarlar = []
         if "lite" not in temiz_ad:
@@ -68,24 +80,6 @@ def _gemini_icerik_uret(api_key, icerik_parcalari, sicaklik=0.35):
                 son_hata = str(e)
                 if "404" in son_hata or "NOT_FOUND" in son_hata:
                     break
-        return None
-
-    for m_ad in GEMINI_MODELLERI:
-        sonuc = _model_dene(m_ad)
-        if sonuc:
-            return sonuc
-
-    try:
-        for m in client.models.list():
-            m_name = getattr(m, "name", "") or ""
-            actions = getattr(m, "supported_actions", None) or []
-            if "generateContent" in actions and "flash" in m_name.lower():
-                if not any(x in m_name.lower() for x in ["tts", "image", "live", "audio", "2.0", "2.5"]):
-                    sonuc = _model_dene(m_name)
-                    if sonuc:
-                        return sonuc
-    except Exception:
-        pass
 
     return f"Analiz sırasında beklenmeyen bir teknik aksaklık oluştu: {son_hata}"
 
