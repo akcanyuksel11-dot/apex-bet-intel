@@ -66,7 +66,10 @@ VARSAYILAN_IDDAA_MT = {
 }
 
 _MARKET_TIPLERI_SOZLUK = {}
+_SOZLUK_SON_DENEME = 0.0
 _NESINE_CACHE = {"ts": 0.0, "ea": []}
+_NESINE_HATA_TS = 0.0
+_DETAY_CACHE = {}
 
 
 def simdi_tr():
@@ -81,18 +84,22 @@ def _ana_lig_mi(lig_adi):
 
 
 def _iddaa_market_sozlugu_yukle():
-    global _MARKET_TIPLERI_SOZLUK
+    global _MARKET_TIPLERI_SOZLUK, _SOZLUK_SON_DENEME
     if len(_MARKET_TIPLERI_SOZLUK) > len(VARSAYILAN_IDDAA_MT):
         return _MARKET_TIPLERI_SOZLUK
 
     _MARKET_TIPLERI_SOZLUK.update(VARSAYILAN_IDDAA_MT)
+    simdi_ts = datetime.now().timestamp()
+    if simdi_ts - _SOZLUK_SON_DENEME < 600:
+        return _MARKET_TIPLERI_SOZLUK
 
+    _SOZLUK_SON_DENEME = simdi_ts
     for url in [
         "https://sportsbookv2.iddaa.com/sportsbook/market-types",
         "https://aping.iddaa.com/sportsbook/market-types",
     ]:
         try:
-            r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
+            r = requests.get(url, headers=IDDAA_HEADERS, timeout=(2.5, 4.0))
             if r.status_code == 200:
                 v = r.json()
                 data_obj = v.get("data") if isinstance(v, dict) else v
@@ -118,10 +125,7 @@ def _iddaa_market_sozlugu_yukle():
                             mid = int(k)
                         except Exception:
                             continue
-                        if isinstance(item, dict):
-                            mad = item.get("n") or item.get("name")
-                        else:
-                            mad = str(item)
+                        mad = item.get("n") or item.get("name") if isinstance(item, dict) else str(item)
                         if mad:
                             _MARKET_TIPLERI_SOZLUK[mid] = str(mad).strip()
 
@@ -138,9 +142,7 @@ def _sov_temizle(sov):
         return ""
     try:
         f = float(s)
-        if f.is_integer():
-            return str(int(f))
-        return f"{f:g}"
+        return str(int(f)) if f.is_integer() else f"{f:g}"
     except Exception:
         return s
 
@@ -154,8 +156,7 @@ def _market_etiket_standartlastir(mtid, mn, sov, n_val):
             mt_int = None
 
     if not mn and mt_int is not None:
-        sozluk = _iddaa_market_sozlugu_yukle()
-        mn = sozluk.get(mt_int, "")
+        mn = _iddaa_market_sozlugu_yukle().get(mt_int, "")
 
     mn_l = str(mn or "").lower().strip()
     sov_s = _sov_temizle(sov)
@@ -382,7 +383,7 @@ def _iddaa_merkezi_cek():
         "https://aping.iddaa.com/sportsbook/events?st=1&type=0&version=0",
     ]:
         try:
-            r = requests.get(url, headers=IDDAA_HEADERS, timeout=14)
+            r = requests.get(url, headers=IDDAA_HEADERS, timeout=(3.0, 6.0))
             if r.status_code == 200:
                 v = r.json()
                 events = ((v.get("data") or {}).get("events")) or v.get("events") or []
@@ -394,16 +395,19 @@ def _iddaa_merkezi_cek():
 
 
 def _nesine_yedek_cek():
+    global _NESINE_HATA_TS
     simdi_ts = datetime.now().timestamp()
     if _NESINE_CACHE["ea"] and (simdi_ts - _NESINE_CACHE["ts"] < 600):
         return _NESINE_CACHE["ea"]
+    if simdi_ts - _NESINE_HATA_TS < 600:
+        return []
 
     for url in [
         "https://cdnbulten.nesine.com/api/bulten/getprebultenfull",
         "https://bulten.nesine.com/api/bulten/getprebultenfull",
     ]:
         try:
-            r = requests.get(url, headers=NESINE_HEADERS, timeout=14)
+            r = requests.get(url, headers=NESINE_HEADERS, timeout=(2.5, 4.5))
             if r.status_code == 200:
                 v = r.json()
                 ea = ((v.get("sg") or {}).get("EA")) or (((v.get("d") or {}).get("sg") or {}).get("EA")) or []
@@ -413,6 +417,8 @@ def _nesine_yedek_cek():
                     return ea
         except Exception:
             continue
+
+    _NESINE_HATA_TS = simdi_ts
     return []
 
 
@@ -454,12 +460,18 @@ def mac_detay_marketleri_getir(mac_bilgisi):
     if not isinstance(mac_bilgisi, dict):
         return {}
 
-    _iddaa_market_sozlugu_yukle()
-    mevcut = dict(mac_bilgisi.get("Nesine_Marketler") or {})
     iddaa_id = str(mac_bilgisi.get("Iddaa_ID") or "").strip()
     kod = str(mac_bilgisi.get("Kod") or "").strip()
     ev_ad = str(mac_bilgisi.get("Ev") or "").strip()
     dep_ad = str(mac_bilgisi.get("Dep") or "").strip()
+    cache_key = iddaa_id or kod or f"{ev_ad}_{dep_ad}"
+
+    simdi_ts = datetime.now().timestamp()
+    if cache_key in _DETAY_CACHE and (simdi_ts - _DETAY_CACHE[cache_key]["ts"] < 600):
+        return dict(_DETAY_CACHE[cache_key]["veri"])
+
+    _iddaa_market_sozlugu_yukle()
+    mevcut = dict(mac_bilgisi.get("Nesine_Marketler") or {})
 
     if iddaa_id:
         for url in [
@@ -467,7 +479,7 @@ def mac_detay_marketleri_getir(mac_bilgisi):
             f"https://aping.iddaa.com/sportsbook/events/{iddaa_id}",
         ]:
             try:
-                r = requests.get(url, headers=IDDAA_HEADERS, timeout=10)
+                r = requests.get(url, headers=IDDAA_HEADERS, timeout=(2.5, 4.0))
                 if r.status_code == 200:
                     v = r.json()
                     ev_obj = v.get("data") or v
@@ -478,7 +490,7 @@ def mac_detay_marketleri_getir(mac_bilgisi):
             except Exception:
                 continue
 
-    if len(mevcut) < 12:
+    if len(mevcut) < 12 and (simdi_ts - _NESINE_HATA_TS >= 600):
         nes_id, pre_ma = _nesine_event_id_bul(kod=kod, ev_ad=ev_ad, dep_ad=dep_ad)
         if pre_ma:
             _, _, _, _, pre_m = _nesine_marketleri_coz(pre_ma)
@@ -487,13 +499,13 @@ def mac_detay_marketleri_getir(mac_bilgisi):
                     mevcut[k] = val
 
         hedef_id = nes_id or kod
-        if hedef_id:
+        if hedef_id and len(mevcut) < 12:
             for url in [
                 f"https://bulten.nesine.com/api/bulten/geteventdetail?eventId={hedef_id}",
                 f"https://cdnbulten.nesine.com/api/bulten/geteventdetail?eventId={hedef_id}",
             ]:
                 try:
-                    r = requests.get(url, headers=NESINE_HEADERS, timeout=10)
+                    r = requests.get(url, headers=NESINE_HEADERS, timeout=(2.5, 4.0))
                     if r.status_code == 200:
                         v = r.json()
                         ma = (v.get("d") or {}).get("MA") or (v.get("sg") or {}).get("MA") or v.get("MA") or []
@@ -506,7 +518,9 @@ def mac_detay_marketleri_getir(mac_bilgisi):
                 except Exception:
                     continue
 
-    return {k: round(float(v), 2) for k, v in mevcut.items() if float(v) >= 1.25}
+    sonuc = {k: round(float(v), 2) for k, v in mevcut.items() if float(v) >= 1.25}
+    _DETAY_CACHE[cache_key] = {"ts": simdi_ts, "veri": sonuc}
+    return sonuc
 
 
 def iddaa_bulten_getir():
