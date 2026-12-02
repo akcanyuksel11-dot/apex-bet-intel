@@ -8,7 +8,7 @@ TR_TZ = timezone(timedelta(hours=3))
 KOLONLAR = [
     "Kod", "Iddaa_ID", "Mac_Zamani", "Tarih", "Gun_Adi", "Saat",
     "Lig", "Bes_Buyuk_TR", "Ev", "Dep", "Mac_Adi",
-    "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25", "Nesine_Marketler",
+    "Oran_1", "Oran_X", "Oran_2", "Oran_Ust25", "Oran_Acik", "Nesine_Marketler",
 ]
 
 GUN_ISIMLERI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
@@ -326,9 +326,11 @@ def _iddaa_event_marketleri_coz(iddaa_ev):
                 oran = round(float(ham_oran), 2)
             except Exception:
                 continue
-            if oran <= 1.01:
+            if oran < 1.25:
                 continue
             etiket = _market_etiket_standartlastir(mtid, mn, sov, n_val)
+            if not etiket:
+                continue
             if etiket == "MS 1":
                 o1 = oran
             elif etiket == "MS 0":
@@ -337,8 +339,7 @@ def _iddaa_event_marketleri_coz(iddaa_ev):
                 o2 = oran
             elif etiket == "2.5 Gol Üst":
                 ou25 = oran
-            if etiket and oran >= 1.25:
-                marketler[etiket] = oran
+            marketler[etiket] = oran
     return o1, ox, o2, ou25, marketler
 
 
@@ -361,9 +362,11 @@ def _nesine_marketleri_coz(ma_listesi):
                 oran = round(float(oc.get("O")), 2)
             except Exception:
                 continue
-            if oran <= 1.01:
+            if oran < 1.25:
                 continue
             etiket = _market_etiket_standartlastir(mtid, mn, sov, n_val)
+            if not etiket:
+                continue
             if etiket == "MS 1":
                 o1 = oran
             elif etiket == "MS 0":
@@ -372,8 +375,7 @@ def _nesine_marketleri_coz(ma_listesi):
                 o2 = oran
             elif etiket == "2.5 Gol Üst":
                 ou25 = oran
-            if etiket and oran >= 1.25:
-                marketler[etiket] = oran
+            marketler[etiket] = oran
     return o1, ox, o2, ou25, marketler
 
 
@@ -471,7 +473,16 @@ def mac_detay_marketleri_getir(mac_bilgisi):
         return dict(_DETAY_CACHE[cache_key]["veri"])
 
     _iddaa_market_sozlugu_yukle()
-    mevcut = dict(mac_bilgisi.get("Nesine_Marketler") or {})
+    mevcut = {}
+    ham_mevcut = mac_bilgisi.get("Nesine_Marketler")
+    if isinstance(ham_mevcut, dict):
+        for k, v in ham_mevcut.items():
+            try:
+                fv = round(float(v), 2)
+                if fv >= 1.25:
+                    mevcut[str(k)] = fv
+            except Exception:
+                continue
 
     if iddaa_id:
         for url in [
@@ -495,7 +506,7 @@ def mac_detay_marketleri_getir(mac_bilgisi):
         if pre_ma:
             _, _, _, _, pre_m = _nesine_marketleri_coz(pre_ma)
             for k, val in pre_m.items():
-                if k not in mevcut:
+                if k not in mevcut and val >= 1.25:
                     mevcut[k] = val
 
         hedef_id = nes_id or kod
@@ -512,7 +523,7 @@ def mac_detay_marketleri_getir(mac_bilgisi):
                         if ma:
                             _, _, _, _, nes_m = _nesine_marketleri_coz(ma)
                             for k, val in nes_m.items():
-                                if k not in mevcut:
+                                if k not in mevcut and val >= 1.25:
                                     mevcut[k] = val
                             break
                 except Exception:
@@ -576,6 +587,7 @@ def iddaa_bulten_getir():
                 "Oran_X": ox,
                 "Oran_2": o2,
                 "Oran_Ust25": ou25,
+                "Oran_Acik": len(marketler) > 0,
                 "Nesine_Marketler": marketler,
             })
 
@@ -620,6 +632,7 @@ def iddaa_bulten_getir():
                 "Oran_X": ox,
                 "Oran_2": o2,
                 "Oran_Ust25": ou25,
+                "Oran_Acik": len(marketler) > 0,
                 "Nesine_Marketler": marketler,
             })
 
